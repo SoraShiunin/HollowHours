@@ -71,11 +71,27 @@ final class Protections implements Listener {
     public void take(PlayerArmorStandManipulateEvent ev) { if(tagged(ev.getRightClicked())) ev.setCancelled(true); }
     @EventHandler(ignoreCancelled=true)
     public void ride(VehicleEnterEvent ev) {
+        Encounter vehicle=actor(ev.getVehicle());
+        if(vehicle!=null && actor(ev.getEntered())!=vehicle) ev.setCancelled(true);
         Encounter rider=actor(ev.getEntered());
-        if(rider!=null && rider.kind!=Scare.PASSENGER) ev.setCancelled(true);
+        if(rider!=null && rider!=vehicle && rider.kind!=Scare.PASSENGER) ev.setCancelled(true);
     }
     @EventHandler(ignoreCancelled=true)
-    public void teleport(EntityTeleportEvent ev) { if(tagged(ev.getEntity()) && actor(ev.getEntity()).kind!=Scare.SCARECROW) ev.setCancelled(true); }
+    public void collision(VehicleEntityCollisionEvent ev) {
+        if(tagged(ev.getVehicle())) ev.setCancelled(true);
+    }
+    @EventHandler(ignoreCancelled=true)
+    public void teleport(EntityTeleportEvent ev) {
+        Encounter e=actor(ev.getEntity());
+        if(e==null) return;
+        if(e.chapter!=null && !(ev.getEntity() instanceof Enderman)) return;
+        switch(e.kind) {
+            case SCARECROW, BIRCH_WALKER, CAMPSITE, LOST_CHILD, BOTTOMLESS_PIT,
+                 MINECART, CEILING_CRAWLER, IRON_WITNESS, SOULS_REMEMBER, GIFT, OCCUPIED_BED -> {}
+            case LAST_ENDERMAN -> { if(ev.getEntity() instanceof Enderman) ev.setCancelled(true); }
+            default -> ev.setCancelled(true);
+        }
+    }
     @EventHandler(ignoreCancelled=true)
     public void leash(PlayerLeashEntityEvent ev) { if(tagged(ev.getEntity())) ev.setCancelled(true); }
     @EventHandler(ignoreCancelled=true)

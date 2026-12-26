@@ -1,14 +1,14 @@
 name: HollowHours
-version: '1.0.0'
+version: '1.2.1'
 main: net.safirey.hollowhours.HollowHours
 api-version: '1.21.11'
-description: Sixteen encounters for Spigot 26.3
+description: Twenty-nine scares and eleven persistent stories for Spigot 26.3
 commands:
   scare:
     description: Start a HollowHours encounter for an online player
     permission: scares.force
-    usage: /scare force <player> <scare|random>
+    usage: /scare force <player> <scare|random> or /scare story <list|status|force|start|next|reset>
 permissions:
   scares.force:
-    description: Force an encounter, including disabled scares when named explicitly
+    description: Force scares and manage saved player stories, including explicit disabled scenes
     default: op

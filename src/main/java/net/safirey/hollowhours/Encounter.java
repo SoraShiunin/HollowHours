@@ -15,6 +15,8 @@ final class Encounter {
     final Set<LivingEntity> entities = new HashSet<>();
     final List<Runnable> cleanup = new ArrayList<>();
     final Set<Long> watched = new HashSet<>();
+    Chapter chapter;
+    double approach;
     int age, limit;
     boolean closed, hit;
     IntPredicate advance = t -> true;
@@ -38,6 +40,10 @@ final class Encounter {
     boolean touches(Chunk c) {
         if (world!=c.getWorld()) return false;
         if (watched.contains(chunkKey(c.getX(),c.getZ()))) return true;
+        for(Entity prop:props) {
+            Location pos=prop.getLocation();
+            if((pos.getBlockX()>>4)==c.getX() && (pos.getBlockZ()>>4)==c.getZ()) return true;
+        }
         for (LivingEntity entity:entities) {
             Location pos=entity.getLocation();
             if ((pos.getBlockX()>>4)==c.getX() && (pos.getBlockZ()>>4)==c.getZ()) return true;
@@ -73,6 +79,40 @@ final class Encounter {
         plugin.actors.put(result.getUniqueId(),this);
         return result;
     }
+    org.bukkit.inventory.ItemStack head() {
+        var item=new org.bukkit.inventory.ItemStack(Material.PLAYER_HEAD);
+        var meta=(org.bukkit.inventory.meta.SkullMeta)item.getItemMeta();
+        meta.setOwningPlayer(player);
+        item.setItemMeta(meta);
+        return item;
+    }
+    void retire(LivingEntity actor) {
+        if(entities.remove(actor)) {
+            plugin.actors.remove(actor.getUniqueId());
+            actor.remove();
+        }
+    }
+    final Set<Entity> props=new HashSet<>();
+    <T extends Entity> T prop(Location at,Class<T> type,Consumer<T> prepare) {
+        T result=world.spawn(at,type,entity->{
+            entity.setPersistent(false);
+            entity.setInvulnerable(true);
+            entity.setSilent(true);
+            entity.setGravity(false);
+            prepare.accept(entity);
+        });
+        if(!result.isValid()) {
+            result.remove();
+            throw new Unavailable("The server prevented that prop from spawning.");
+        }
+        props.add(result);
+        plugin.actors.put(result.getUniqueId(),this);
+        cleanup.add(()->{
+            plugin.actors.remove(result.getUniqueId());
+            result.remove();
+        });
+        return result;
+    }
     static final class Unavailable extends RuntimeException {
         Unavailable(String text) { super(text); }
     }
@@ -83,6 +123,7 @@ final class Encounter {
                 || entities.stream().anyMatch(e->!e.isValid() || e.getWorld()!=world)) {
             close(); return;
         }
+        if(chapter!=null) chapter.observe();
         if (!advance.test(++age) || age>=limit) close();
     }
     void close() {

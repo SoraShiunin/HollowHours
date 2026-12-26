@@ -37,6 +37,20 @@ final class Settings {
         if (number("timing.minimum-minutes") > number("timing.maximum-minutes")) {
             resetPair(defaults,"timing.minimum-minutes","timing.maximum-minutes");
         }
+        for (Story story : Story.values()) {
+            String root="story."+story.id;
+            for(String section:List.of("story",root,root+".stages")) {
+                if(user.contains(section) && !user.isConfigurationSection(section))
+                    throw new IllegalArgumentException(section+" must be a section.");
+            }
+            for(int stage=1;stage<=story.count;stage++) {
+                String section=root+".stages."+stage;
+                if(user.contains(section) && !user.isConfigurationSection(section))
+                    throw new IllegalArgumentException(section+" must be a section.");
+                String min=story.key(stage,"minimum-minutes"),max=story.key(stage,"maximum-minutes");
+                if(number(min)>number(max)) resetPair(defaults,min,max);
+            }
+        }
         for (Scare s : Scare.values()) {
             String root = "scares." + s.id;
             if (user.contains(root) && !user.isConfigurationSection(root)) {
@@ -69,7 +83,11 @@ final class Settings {
         return switch (key) {
             case "below-y" -> x>=-2048 && x<=2048 && x==Math.rint(x);
             case "maximum-light" -> x>=0 && x<=15 && x==Math.rint(x);
-            case "chance-percent" -> x>=0 && x<=100;
+            case "max-active" -> x>=1 && x<=Story.values().length && x==Math.rint(x);
+            case "jitter-percent" -> x>=0 && x<=10;
+            case "diamonds" -> x>=0 && x<=1000000 && x==Math.rint(x);
+            case "cooldown-minutes" -> x>=0 && x<=525600;
+            case "chance-percent","start-chance-percent" -> x>=0 && x<=100;
             case "minimum-minutes","maximum-minutes","repeat-minutes" -> x>=0 && x<=525600;
             case "volume" -> x>0 && x<=4;
             case "speed" -> x>=0.2 && x<=4;
@@ -83,8 +101,12 @@ final class Settings {
         };
     }
     double number(String path) { return ((Number)fields.get(path)).doubleValue(); }
-    double get(Scare s,String key) { return number(s.path(key)); }
+    double get(Scare s,String key) {
+        if(key.equals("volume") && !fields.containsKey(s.path(key))) return 1;
+        return number(s.path(key));
+    }
     int ticks(Scare s,String key) { return (int)Math.round(20*get(s,key)); }
+    boolean flag(String key) { return Boolean.TRUE.equals(fields.get(key)); }
     boolean enabled(Scare s) { return Boolean.TRUE.equals(fields.get(s.path("enabled"))); }
     String sample(Scare s,String key) {
         List<?> choices = (List<?>) fields.get(s.path(key));

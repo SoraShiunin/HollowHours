@@ -22,7 +22,7 @@ final class Hauntings {
             case SOMETHING_WANTS_OUT -> cracks(e);
             case WINDOW -> window(e,forced);
             case UNINVITED_GUEST -> knocks(e,context);
-            case MESSAGE -> sign(e,context);
+            case MESSAGE -> sign(e,context,e.plugin.settings.sample(e.kind,"messages").split("[|]",4));
             case EXTRA_FOOTSTEPS -> pursuit(e,h,forced);
             default -> false;
         };
@@ -152,7 +152,7 @@ final class Hauntings {
         });
     }
 
-    private static boolean sign(Encounter e,Location context) {
+    static boolean sign(Encounter e,Location context,String... parts) {
         Player p=e.player;
         Block bed=context==null?closest(p.getLocation(),5,b->Tag.BEDS.isTagged(b.getType())):context.getBlock();
         if(bed==null || !Tag.BEDS.isTagged(bed.getType())) throw new Encounter.Unavailable("The Message needs a bed nearby.");
@@ -169,7 +169,7 @@ final class Hauntings {
         if(!sign.isSupported(spot)) return false;
         Location at=spot.getLocation();
         e.watch(at);
-        String[] parts=e.plugin.settings.sample(e.kind,"messages").split("[|]",4);
+
         String[] lines={"","","",""};
         System.arraycopy(parts,0,lines,(4-parts.length)/2,parts.length);
         e.cleanup.add(()->{

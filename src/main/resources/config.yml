@@ -1,10 +1,11 @@
-# HollowHours 1.0  |  Spigot 26.3
+# HollowHours 1.2.1  |  Spigot 26.3
 # Edit while the server is stopped. Times are seconds unless stated otherwise.
 # All distances are blocks. Radius checks use distance from the player, not a cube.
 # One 25% roll per check. Closing a door, sleeping and lightning are separate events.
 timing:
   chance-percent: 25
   interval-seconds: 30
+  # These waits apply to standalone scares. Story timing is configured below.
   minimum-minutes: 9
   maximum-minutes: 20
   repeat-minutes: 60
@@ -131,3 +132,191 @@ scares:
     distance: 12
     duration: 3.2
     volume: 0.95
+
+  occupied_bed:
+    enabled: true
+    volume: 1
+
+  open_chest:
+    enabled: true
+    volume: 1
+
+  bottomless_pit:
+    enabled: true
+    volume: 1
+
+  minecart:
+    enabled: true
+    volume: 1
+
+  wrong_ore:
+    enabled: true
+    volume: 1
+
+  ceiling_crawler:
+    enabled: true
+    volume: 1
+
+  birch_walker:
+    enabled: true
+    volume: 1
+
+  campsite:
+    enabled: true
+    volume: 1
+
+  lost_child:
+    enabled: true
+    volume: 1
+
+  iron_witness:
+    enabled: true
+    volume: 1
+
+  gift:
+    enabled: true
+    volume: 1
+
+  souls_remember:
+    enabled: true
+    volume: 1
+
+  last_enderman:
+    enabled: true
+    volume: 1
+
+# Global story switch. The three day settings apply to The Gift in its original world.
+story:
+  enabled: true
+  early-days: 2
+  late-days: 1
+  rest-days: 14
+
+  # A separate roll after the general opportunity succeeds. Due chapters have priority.
+  # Natural stories can all progress independently. Each chapter keeps its own delay.
+  # Lower this number to limit new automatic starts. Admin commands bypass this limit.
+  max-active: 11
+  start-chance-percent: 40
+  # Each stage has a real-time delay AFTER it plays. Disabled stages are skipped.
+  # The Gift also waits for its world-day deadlines above. Greed counts ore blocks.
+  forgotten_miner:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # other_miner
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # something_wants_out
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # other_miner
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # last_torch
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # forgotten_miner
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # other_miner
+
+  replacement:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # impostor
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # occupied_bed
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # message
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # window
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # occupied_bed
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # message
+
+  abandoned_child:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # lost_child
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # campsite
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # campsite
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # message
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # lost_child
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # lost_child
+
+  scarecrow:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # scarecrow
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # scarecrow
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # extra_footsteps
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # window
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # uninvited_guest
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # scarecrow
+
+  last_guardian:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # staring_herd
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # iron_witness
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # iron_witness
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # message
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # iron_witness
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # iron_witness
+
+  end_knows_your_name:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # last_enderman
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # last_enderman
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # last_enderman
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # message
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # last_enderman
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # last_enderman
+
+  passenger:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # passenger
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # extra_footsteps
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # open_chest
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # open_chest
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # occupied_bed
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # passenger
+
+  descent:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # bottomless_pit
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # minecart
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # ceiling_crawler
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # last_torch
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # minecart
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # bottomless_pit
+
+  price_of_greed:
+    # Vary each ore milestone by up to this percentage per player and playthrough (0-10).
+    jitter-percent: 0
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 0, maximum-minutes: 0, diamonds: 10}  # wrong_ore
+      '2': {enabled: true, minimum-minutes: 0, maximum-minutes: 0, diamonds: 25}  # other_miner
+      '3': {enabled: true, minimum-minutes: 0, maximum-minutes: 0, diamonds: 50}  # wrong_ore
+      '4': {enabled: true, minimum-minutes: 0, maximum-minutes: 0, diamonds: 75}  # souls_remember
+      '5': {enabled: true, minimum-minutes: 0, maximum-minutes: 0, diamonds: 100}  # message
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0, diamonds: 150}  # other_miner
+
+  silent_forest:
+    enabled: true
+    cooldown-minutes: 10080
+    stages:
+      '1': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # skull_fox
+      '2': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # staring_herd
+      '3': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # birch_walker
+      '4': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # campsite
+      '5': {enabled: true, minimum-minutes: 20, maximum-minutes: 65}  # birch_walker
+      '6': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # birch_walker
+
+  gift:
+    enabled: true
+    cooldown-minutes: 0
+    stages:
+      '1': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # gift
+      '2': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # gift
+      '3': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # gift
+      '4': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # gift
+      '5': {enabled: true, minimum-minutes: 0, maximum-minutes: 0}  # gift

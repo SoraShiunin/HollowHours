@@ -39,8 +39,12 @@ final class Cooldowns implements AutoCloseable {
     }
     void start(UUID player, Scare s) {
         long now = System.currentTimeMillis();
-        deadlines.values().removeIf(t -> t<=now);
         deadlines.put(player.toString(), now+ThreadLocalRandom.current().nextLong(min,max+1));
+        markRepeat(player,s);
+    }
+    void markRepeat(UUID player, Scare s) {
+        long now = System.currentTimeMillis();
+        deadlines.values().removeIf(t -> t<=now);
         deadlines.put(player+"."+s.id,now+repeat);
         Properties snapshot = new Properties();
         deadlines.forEach((key,t)->snapshot.setProperty(key,t.toString()));

@@ -14,7 +14,7 @@ final class Creatures {
             case WITHER_SKELETON -> wither(e,forced);
             case SKULL_FOX -> Escape.spawn(e);
             case FORGOTTEN_MINER -> miner(e,forced);
-            case STARING_HERD -> herd(e);
+            case STARING_HERD -> herd(e,null);
             case SCARECROW -> scarecrow(e);
             case PASSENGER -> passenger(e,forced);
             case LIGHTNING_WATCHER -> lightning(e,forced);
@@ -73,7 +73,7 @@ final class Creatures {
         animal.setAI(false);
     }
 
-    private static boolean herd(Encounter e) {
+    static boolean herd(Encounter e,Location focus) {
         List<Animals> herd=new ArrayList<>();
         double radius=e.get("radius");
         Location at=e.player.getLocation();
@@ -85,13 +85,18 @@ final class Creatures {
         if(herd.isEmpty()) return false;
         return e.run(e.ticks("duration"),t->{
             if(t%2==1) for(Animals a:herd)
-                if(a.isValid() && a.getWorld()==e.world) Scene.face(a,e.player.getEyeLocation());
+                if(a.isValid() && a.getWorld()==e.world) Scene.face(a,focus==null?e.player.getEyeLocation():focus);
             return true;
         });
     }
 
     private static boolean scarecrow(Encounter e) {
-        Location point=Scene.place(e,2,true,l->true);
+        double min=e.get("minimum-distance"), max=e.get("maximum-distance");
+        if(e.approach>0) {
+            min=Math.max(3,min-e.approach);
+            max=Math.max(min,max-e.approach);
+        }
+        Location point=Scene.spot(e.player.getLocation(),e.player.getEyeLocation(),min,max,2,true,l->true);
         if(point==null) return false;
         ArmorStand stand=e.spawn(point,ArmorStand.class,a->{
             a.setArms(true); a.setBasePlate(false); a.setMarker(true);
