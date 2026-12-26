@@ -1,0 +1,102 @@
+package net.safirey.hollowhours;
+
+import java.util.*;
+import java.util.function.*;
+import org.bukkit.*;
+import org.bukkit.entity.*;
+import org.bukkit.persistence.PersistentDataType;
+
+/** Owns every transient resource from setup through cancellation. One tick clock per plugin. */
+final class Encounter {
+    final HollowHours plugin;
+    final Scare kind;
+    final Player player;
+    final World world;
+    final Set<LivingEntity> entities = new HashSet<>();
+    final List<Runnable> cleanup = new ArrayList<>();
+    final Set<Long> watched = new HashSet<>();
+    int age, limit;
+    boolean closed, hit;
+    IntPredicate advance = t -> true;
+
+    Encounter(HollowHours plugin, Scare kind, Player player) {
+        this.plugin=plugin; this.kind=kind; this.player=player; world=player.getWorld();
+    }
+    double get(String key) { return plugin.settings.get(kind,key); }
+    int ticks(String key) { return plugin.settings.ticks(kind,key); }
+    void sound(Location at, String id,float pitch) {
+        world.playSound(at,id,SoundCategory.AMBIENT,(float)get("volume"),pitch);
+    }
+    boolean run(int ticks,IntPredicate advance) {
+        this.limit=ticks; this.advance=advance;
+        return true;
+    }
+    void watch(Location loc) {
+        watched.add(chunkKey(loc.getBlockX()>>4,loc.getBlockZ()>>4));
+    }
+    private static long chunkKey(int x,int z) { return ((long)x<<32) ^ (z&0xffffffffL); }
+    boolean touches(Chunk c) {
+        if (world!=c.getWorld()) return false;
+        if (watched.contains(chunkKey(c.getX(),c.getZ()))) return true;
+        for (LivingEntity entity:entities) {
+            Location pos=entity.getLocation();
+            if ((pos.getBlockX()>>4)==c.getX() && (pos.getBlockZ()>>4)==c.getZ()) return true;
+        }
+        return false;
+    }
+
+    <T extends LivingEntity> T spawn(Location at,Class<T> type,Consumer<T> prepare) {
+        T result=world.spawn(at,type,creature->{
+            creature.setPersistent(false);
+            creature.setSilent(true);
+            creature.setCollidable(false);
+            creature.setInvulnerable(kind!=Scare.FORGOTTEN_MINER);
+            creature.setGravity(false);
+            if (creature instanceof Mob mob) {
+                mob.setCanPickupItems(false);
+                mob.setAI(false);
+                if (mob.getEquipment()!=null) mob.getEquipment().clear();
+            }
+            prepare.accept(creature);
+            if (creature instanceof Mob && creature.getEquipment()!=null) {
+                var gear=creature.getEquipment();
+                gear.setHelmetDropChance(0);
+                gear.setItemInMainHandDropChance(0);
+            }
+            creature.getPersistentDataContainer().set(plugin.temporary,PersistentDataType.BYTE,(byte)1);
+        });
+        if (!result.isValid() || result.isDead()) {
+            result.remove();
+            throw new Unavailable("The server prevented that creature from spawning.");
+        }
+        entities.add(result);
+        plugin.actors.put(result.getUniqueId(),this);
+        return result;
+    }
+    static final class Unavailable extends RuntimeException {
+        Unavailable(String text) { super(text); }
+    }
+
+    void tick() {
+        if (closed) return;
+        if (hit || !player.isOnline() || player.isDead() || player.getWorld()!=world
+                || entities.stream().anyMatch(e->!e.isValid() || e.getWorld()!=world)) {
+            close(); return;
+        }
+        if (!advance.test(++age) || age>=limit) close();
+    }
+    void close() {
+        if (closed) return;
+        closed=true;
+        plugin.active.remove(this);
+        for (LivingEntity e:entities) {
+            plugin.actors.remove(e.getUniqueId());
+            try { e.remove(); }
+            catch (RuntimeException error) { plugin.error(kind.id+" entity removal",error); }
+        }
+        for (Runnable action:cleanup) {
+            try { action.run(); }
+            catch (RuntimeException error) { plugin.error(kind.id+" cleanup",error); }
+        }
+    }
+}

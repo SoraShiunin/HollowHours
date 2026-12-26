@@ -1,0 +1,133 @@
+# HollowHours 1.0  |  Spigot 26.3
+# Edit while the server is stopped. Times are seconds unless stated otherwise.
+# All distances are blocks. Radius checks use distance from the player, not a cube.
+# One 25% roll per check. Closing a door, sleeping and lightning are separate events.
+timing:
+  chance-percent: 25
+  interval-seconds: 30
+  minimum-minutes: 9
+  maximum-minutes: 20
+  repeat-minutes: 60
+
+# The keys below are also the names used by /scare force <player> <name>.
+# 'enabled: false' excludes natural and random selection. Explicit commands
+# still work. Only forgotten_miner can hurt players, even when forced.
+scares:
+  wither_skeleton:
+    enabled: true
+    below-y: 0
+    maximum-light: 3
+    minimum-distance: 5
+    maximum-distance: 8
+    duration: 2
+
+  creepy_sounds:
+    enabled: true
+    stationary-seconds: 120
+    radius: 3
+    distance: 5
+    volume: 1
+    # Minecraft sound event IDs. One is chosen each time.
+    sounds:
+      - minecraft:ambient.cave
+      - minecraft:entity.warden.listening
+      - minecraft:entity.enderman.stare
+      - minecraft:block.sculk_shrieker.shriek
+
+  skull_fox:
+    enabled: true
+    minimum-distance: 18
+    maximum-distance: 24
+    flee-distance: 8
+    watch-seconds: 25
+    run-seconds: 10
+    # Multiplier passed to vanilla mob navigation.
+    speed: 2.2
+
+  other_miner:
+    enabled: true
+    # The sound follows mining, then keeps going briefly.
+    echo-seconds: 3
+    duration: 15
+    volume: 0.9
+
+  something_wants_out:
+    enabled: true
+    radius: 6
+    duration: 2
+    volume: 0.8
+
+  last_torch:
+    enabled: true
+    # Real block removal. Redstone torches are always excluded.
+    radius: 12
+    wave-seconds: 3
+    dark-seconds: 3
+    volume: 0.45
+
+  forgotten_miner:
+    enabled: true
+    # A real melee hit can kill any nearby player. No extra damage is added.
+    minimum-distance: 6
+    maximum-distance: 12
+    chase-radius: 20
+    duration: 18
+
+  staring_herd:
+    enabled: true
+    radius: 14
+    duration: 5
+
+  scarecrow:
+    enabled: true
+    minimum-distance: 14
+    maximum-distance: 22
+    step-blocks: 4
+    duration: 35
+
+  passenger:
+    enabled: true
+    duration: 10
+    volume: 0.8
+
+  lightning_watcher:
+    enabled: true
+    # Only a natural thunderstorm flash triggers this automatically.
+    lightning-radius: 96
+    count: 5
+    minimum-distance: 5
+    maximum-distance: 11
+    duration: 0.8
+
+  window:
+    enabled: true
+    radius: 9
+    vanish-distance: 2
+    duration: 5
+
+  uninvited_guest:
+    enabled: true
+    delay-seconds: 1.4
+    volume: 0.9
+
+  impostor:
+    enabled: true
+    radius: 12
+    duration: 6
+
+  message:
+    enabled: true
+    # Only the target sees the sign. Use | to start a new line.
+    duration: 6
+    messages:
+      - "You talk|in your sleep."
+      - "I counted|your breaths."
+      - "You almost|woke up."
+      - "There was room|for two."
+      - "See you|tonight."
+
+  extra_footsteps:
+    enabled: true
+    distance: 12
+    duration: 3.2
+    volume: 0.95

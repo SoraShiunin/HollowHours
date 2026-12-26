@@ -1,0 +1,17 @@
+package net.safirey.hollowhours;
+
+import java.util.Locale;
+
+enum Scare {
+    WITHER_SKELETON, CREEPY_SOUNDS, SKULL_FOX, OTHER_MINER, SOMETHING_WANTS_OUT,
+    LAST_TORCH, FORGOTTEN_MINER, STARING_HERD, SCARECROW, PASSENGER,
+    LIGHTNING_WATCHER, WINDOW, UNINVITED_GUEST, IMPOSTOR, MESSAGE, EXTRA_FOOTSTEPS;
+
+    final String id = name().toLowerCase(Locale.ROOT);
+    String path(String field) { return "scares." + id + "." + field; }
+
+    static Scare named(String id) {
+        for (Scare s : values()) if (s.id.equalsIgnoreCase(id)) return s;
+        return null;
+    }
+}
