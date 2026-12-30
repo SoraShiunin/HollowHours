@@ -1,103 +1,143 @@
 package net.safirey.hollowhours;
 
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import org.bukkit.Location;
-import org.bukkit.entity.*;
+import org.bukkit.Material;
+import org.bukkit.entity.Fox;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
 
-/** Use a clear strip of terrain as the destination for vanilla pathfinding.
- * Isolate the mapped navigation calls so a different server build can still run. */
+/** Spigot adapter for the watching fox, terrain samples, and mob navigation. */
 final class Escape {
     private final Encounter e;
     private final Fox fox;
-    private int start=-1,hidden,stuck;
+    private final Terrain terrain;
+    private final int[] state = new int[3];
+    private final double[] motion = new double[4];
+    private final int watchTicks, runTicks;
+    private final double fleeDistance, speed;
     private Object navigator;
     private Method move;
     private Location last;
 
-    private Escape(Encounter e,Fox fox) { this.e=e;this.fox=fox; }
+    private Escape(Encounter e, Fox fox, Terrain terrain) {
+        this.e = e;
+        this.fox = fox;
+        this.terrain = terrain;
+        watchTicks = e.ticks("watch-seconds");
+        runTicks = e.ticks("run-seconds");
+        fleeDistance = e.get("flee-distance");
+        speed = e.get("speed");
+        last = fox.getLocation();
+    }
+
     static boolean spawn(Encounter e) {
-        Location spot=Scene.place(e,1,true,at->Scene.nearest(at,e.get("flee-distance"),false)==null
-                && route(at,e.player.getLocation())!=null);
-        if(spot==null) return false;
-        Fox f=e.spawn(spot,Fox.class,m->{
+        Terrain terrain = new Terrain();
+        double distance = e.get("flee-distance");
+        Location player = e.player.getLocation();
+        Location spot = Scene.place(e, 1, true, at ->
+                Scene.nearest(at, distance, false) == null && terrain.route(at, player) != null);
+        if (spot == null) return false;
+        Fox f = e.spawn(spot, Fox.class, m -> {
             m.setAdult();
             m.setSleeping(false);
             m.setSitting(false);
-            m.getEquipment().setItemInMainHand(new org.bukkit.inventory.ItemStack(org.bukkit.Material.SKELETON_SKULL));
+            m.getEquipment().setItemInMainHand(new ItemStack(Material.SKELETON_SKULL));
         });
-        Escape escape=new Escape(e,f);
-        return e.run(e.ticks("watch-seconds")+e.ticks("run-seconds"),escape::step);
+        Escape escape = new Escape(e, f, terrain);
+        return e.run(escape.watchTicks + escape.runTicks, escape::step);
     }
 
-    private static Location route(Location from,Location away) {
-        Vector dir=from.toVector().subtract(away.toVector()).setY(0);
-        if(dir.lengthSquared()<.01) dir=Scene.flat(from).multiply(-1);
-        dir.normalize();
-        Location best=null;
-        int longest=0;
-        for(double turn:new double[]{0,.45,-.45,.95,-.95,1.35,-1.35}) {
-            Vector heading=dir.clone().rotateAroundY(turn);
-            Location last=from;
-            for(int i=1;i<=12;i++) {
-                Location step=from.clone().add(heading.clone().multiply(i));
-                step.setY(last.getY());
-                if(!Scene.loaded(step)) break;
-                Location next=Scene.ground(step,2,1);
-                if(next==null) break;
-                if(i>longest) { best=next;longest=i; }
-                last=next;
+    /** Blood supplies the search fan and chooses among the measured runs. */
+    private static final class Terrain {
+        private final double[] headings = new double[14];
+        private final int[] lengths = new int[7];
+        private final Location[] ends = new Location[7];
+
+        Location route(Location from, Location away) {
+            Vector forward = Scene.flat(from);
+            int steps = Blood.creature_fox_fan(from.getX() - away.getX(), from.getZ() - away.getZ(),
+                    -forward.getX(), -forward.getZ(), headings);
+            Arrays.fill(lengths, 0);
+            for (int ray = 0; ray < lengths.length; ray++) {
+                double x = headings[2 * ray], z = headings[2 * ray + 1];
+                Location last = from;
+                for (int i = 1; i <= steps; i++) {
+                    Location probe = from.clone().add(x * i, 0, z * i);
+                    probe.setY(last.getY());
+                    if (!Scene.loaded(probe)) break;
+                    Location next = Scene.ground(probe, 2, 1);
+                    if (next == null) break;
+                    lengths[ray] = i;
+                    last = next;
+                }
+                ends[ray] = last;
+                if (lengths[ray] == steps) break;
             }
-            if(longest==12) break;
+            int selected = Blood.creature_fox_route(lengths);
+            return selected < 0 ? null : ends[selected];
         }
-        return longest>=4 ? best : null;
     }
 
+    // Mapped navigation is optional. Failed mappings use the physical fallback.
     private void connect() {
         try {
-            // Same navigation interface as ProjectSevenHavens' CompanionPath, with a direct coordinate goal.
-            Object handle=fox.getClass().getMethod("getHandle").invoke(fox);
-            navigator=handle.getClass().getMethod("getNavigation").invoke(handle);
-            move=navigator.getClass().getMethod("moveTo",double.class,double.class,double.class,double.class);
-        } catch(ReflectiveOperationException | LinkageError ex) { move=null; }
-    }
-    private boolean step(int t) {
-        Location at=fox.getLocation();
-        Player threat=Scene.nearest(at,e.get("flee-distance"),false);
-        if(start<0) {
-            Scene.face(fox,e.player.getEyeLocation());
-            if(threat==null) return t<e.ticks("watch-seconds");
-            fox.setGravity(true);
-            fox.setAI(true);
-            fox.setSleeping(false);
-            fox.setSitting(false);
-            connect();
-            last=at;
-            start=t;
+            Object handle = fox.getClass().getMethod("getHandle").invoke(fox);
+            navigator = handle.getClass().getMethod("getNavigation").invoke(handle);
+            move = navigator.getClass().getMethod("moveTo",
+                    double.class, double.class, double.class, double.class);
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            move = null;
         }
-        int elapsed=t-start;
-        if(elapsed>=e.ticks("run-seconds")) return false;
-        if(elapsed%4!=0) return true;
-        if(!Scene.sight(e.player.getEyeLocation(),fox.getEyeLocation())) {
-            if(++hidden>=2) return false;
-        } else hidden=0;
-        if(elapsed>0 && last.distanceSquared(at)<.03) stuck++; else stuck=0;
-        last=at;
-        Player closest=Scene.nearest(at,40,false);
-        Location destination=route(at,closest==null?e.player.getLocation():closest.getLocation());
-        if(destination==null || stuck>9) return false;
-        double speed=e.get("speed");
-        if(move!=null && stuck<2) try {
-            if(Boolean.TRUE.equals(move.invoke(navigator,destination.getX(),destination.getY(),destination.getZ(),speed)))
+    }
+
+    private boolean step(int tick) {
+        Location at = fox.getLocation();
+        boolean threat = Scene.nearest(at, fleeDistance, false) != null;
+        switch (Blood.creature_fox_tick(tick, watchTicks, runTicks, threat, state)) {
+            case 0 -> { return true; }
+            case 1 -> {
+                Scene.face(fox, e.player.getEyeLocation());
                 return true;
-        } catch(ReflectiveOperationException | LinkageError ex) { move=null; }
-        // Physical fallback for remapped builds. Never teleport through a wall.
-        Vector delta=destination.toVector().subtract(at.toVector()).setY(0).normalize();
-        Location ahead=at.clone().add(delta);
-        double y=fox.getVelocity().getY();
-        if(!ahead.getBlock().isPassable() && fox.isOnGround()) y=.43;
-        fox.setRotation(at.setDirection(delta).getYaw(),0);
-        fox.setVelocity(delta.multiply(Math.min(.85,speed*.3)).setY(y));
+            }
+            case 2 -> {
+                Scene.face(fox, e.player.getEyeLocation());
+                fox.setGravity(true);
+                fox.setAI(true);
+                fox.setSleeping(false);
+                fox.setSitting(false);
+                connect();
+                last = at;
+            }
+            case 3 -> { /* Sample terrain again. */ }
+            default -> { return false; }
+        }
+
+        int action = Blood.creature_fox_probe(tick,
+                Scene.sight(e.player.getEyeLocation(), fox.getEyeLocation()), last.distanceSquared(at), state);
+        if (action == 0) return false;
+        last = at;
+        Player closest = Scene.nearest(at, 40, false);
+        Location destination = terrain.route(at, (closest == null ? e.player : closest).getLocation());
+        if (destination == null) return false;
+        if (action == 1 && move != null) {
+            try {
+                if (Boolean.TRUE.equals(move.invoke(navigator, destination.getX(), destination.getY(),
+                        destination.getZ(), speed))) return true;
+            } catch (ReflectiveOperationException | LinkageError ex) {
+                move = null;
+            }
+        }
+
+        if (!Blood.creature_fox_velocity(destination.getX() - at.getX(),
+                destination.getZ() - at.getZ(), speed, motion)) return false;
+        Location ahead = at.clone().add(motion[0], 0, motion[1]);
+        if (!Scene.loaded(ahead)) return false;
+        double y = Blood.creature_fox_lift(Scene.open(ahead.getBlock()), fox.isOnGround(), fox.getVelocity().getY());
+        fox.setRotation(at.clone().setDirection(new Vector(motion[0], 0, motion[1])).getYaw(), 0);
+        fox.setVelocity(new Vector(motion[2], y, motion[3]));
         return true;
     }
 }

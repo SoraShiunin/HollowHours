@@ -29,35 +29,42 @@ public final class HollowHours extends JavaPlugin implements Listener {
     final Set<Encounter> active=new LinkedHashSet<>();
     final Map<UUID,Encounter> actors=new HashMap<>();
     final Map<UUID,History> histories=new HashMap<>();
-    private int clock, interval;
-    private final Map<UUID,Integer> mornings = new HashMap<>();
-    private static final List<Scare> PERIODIC=Arrays.stream(Scare.values())
-            .filter(s->s!=WRONG_ORE && s!=MESSAGE && s!=LIGHTNING_WATCHER && s!=UNINVITED_GUEST).toList();
+    private long clock, enabled;
+    private int interval;
+    private final Map<UUID,Long> mornings = new HashMap<>();
+    private static final Scare[] CATALOG = Scare.values();
+    private static final int RANDOM = -1;
 
     static final class History {
         Location anchor, last, mined;
         long since;
-        int miningCheck=-1, nextMiningRoll;
-        int next, walking=-1000, digging=-1000;
-        History(Player p,int now,int interval) {
+        private final long[] times = new long[5];
+        History(Player p,long now,int interval) {
             last=anchor=p.getLocation();
             since=System.currentTimeMillis();
-            next=now+interval;
+            Blood.hour_record(0,now,interval,0,times);
         }
+        int sinceWalk(long now) { return Math.clamp(now-times[3], 0, Integer.MAX_VALUE); }
+        int sinceDig(long now) { return Math.clamp(now-times[4], 0, Integer.MAX_VALUE); }
     }
     History history(Player p) {
         return histories.computeIfAbsent(p.getUniqueId(),k->new History(p,clock,interval));
     }
-    int now() { return clock; }
+    long now() { return clock; }
     void error(String where,Throwable e) { getLogger().log(Level.WARNING,where,e); }
 
     @Override public void onEnable() {
         try {
+            if (Blood.hour_abi()!=20201 || !Blood.hour_night(18000) || CATALOG.length!=Blood.hour_scare_count()) {
+                throw new IllegalStateException("Incompatible HollowHours Blood module");
+            }
             temporary=new NamespacedKey(this,"actor");
             frozen=new NamespacedKey(this,"restore_ai");
             settings=new Settings(this);
-            stories=new Stories(this);
-            interval=(int)Math.round(20*settings.number("timing.interval-seconds"));
+            enabled=0;
+            for (Scare scare : CATALOG) if (settings.enabled(scare)) enabled |= scare.bit;
+            stories=new Stories(this,enabled);
+            interval=Blood.hour_ticks(settings.number("timing.interval-seconds"));
             cooldown=new Cooldowns(this,settings);
             torches=new TorchWave(this);
             var events=getServer().getPluginManager();
@@ -66,12 +73,12 @@ public final class HollowHours extends JavaPlugin implements Listener {
             events.registerEvents(new Protections(this),this);
             for (World w:Bukkit.getWorlds()) {
                 for (Chunk c:w.getLoadedChunks()) torches.recover(c);
-                for (LivingEntity e:w.getLivingEntities()) recover(e);
+                for (Entity e:w.getEntities()) recover(e);
             }
             for (Player p:Bukkit.getOnlinePlayers()) history(p);
             Bukkit.getScheduler().runTaskTimer(this,this::tick,1L,1L);
-        } catch (Exception ex) {
-            getLogger().log(Level.SEVERE,"Cannot start HollowHours. Check config.yml and server version.",ex);
+        } catch (Exception | LinkageError ex) {
+            getLogger().log(Level.SEVERE,"Cannot start HollowHours. Check the Blood module, config.yml and server version.",ex);
             Bukkit.getPluginManager().disablePlugin(this);
         }
     }
@@ -80,15 +87,16 @@ public final class HollowHours extends JavaPlugin implements Listener {
         if (cooldown!=null) cooldown.close();
         histories.clear();
     }
-    private void recover(LivingEntity e) {
-        if (e.getPersistentDataContainer().has(temporary,PersistentDataType.BYTE) && !actors.containsKey(e.getUniqueId())) e.remove();
-        else if (e.getPersistentDataContainer().has(frozen,PersistentDataType.BYTE)) {
-            e.setAI(true);
+    private void recover(Entity e) {
+        if (actors.containsKey(e.getUniqueId())) return;
+        if (e.getPersistentDataContainer().has(temporary,PersistentDataType.BYTE)) e.remove();
+        else if (e instanceof LivingEntity living && e.getPersistentDataContainer().has(frozen,PersistentDataType.BYTE)) {
+            living.setAI(true);
             e.getPersistentDataContainer().remove(frozen);
         }
     }
     @EventHandler public void loaded(EntitiesLoadEvent ev) {
-        for (Entity entity:ev.getEntities()) if (entity instanceof LivingEntity l) recover(l);
+        for (Entity entity:ev.getEntities()) recover(entity);
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void unload(ChunkUnloadEvent ev) {
@@ -107,7 +115,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
             stories.enteredEnd(p);
             Bukkit.getScheduler().runTaskLater(this,()->{
                 if(p.isOnline() && p.getWorld().getEnvironment()==World.Environment.THE_END)
-                    natural(p,List.of(),null,Trigger.RETURN);
+                    natural(p,null,Trigger.RETURN);
             },20L);
         }
     }
@@ -115,7 +123,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
     public void board(VehicleEnterEvent ev) {
         if(!(ev.getEntered() instanceof Player p) || !(ev.getVehicle() instanceof Boat boat)) return;
         Bukkit.getScheduler().runTask(this,()->{
-            if(p.isOnline() && p.getVehicle()==boat) natural(p,List.of(),null,Trigger.BOARD);
+            if(p.isOnline() && p.getVehicle()==boat) natural(p,null,Trigger.BOARD);
         });
     }
     @EventHandler public void died(PlayerDeathEvent ev) { cancel(ev.getEntity()); }
@@ -128,7 +136,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
     }
     private void trackAnchor(History h,Location to) {
         double radius=settings.get(CREEPY_SOUNDS,"radius");
-        if(h.anchor.getWorld()!=to.getWorld() || h.anchor.distanceSquared(to)>radius*radius) {
+        if(Blood.hour_anchor(h.anchor.getWorld()==to.getWorld()?h.anchor.distanceSquared(to):-1,radius)) {
             h.anchor=to.clone();
             h.since=System.currentTimeMillis();
         }
@@ -143,21 +151,13 @@ public final class HollowHours extends JavaPlugin implements Listener {
             History h=history(p);
             Location at=p.getLocation();
             trackAnchor(h,at);
-            if(h.last.getWorld()==at.getWorld() && !p.isInsideVehicle() && !p.isFlying() && !p.isSwimming()
-                    && Math.hypot(at.getX()-h.last.getX(),at.getZ()-h.last.getZ())>0.15) h.walking=clock;
+            double dx=at.getX()-h.last.getX(), dz=at.getZ()-h.last.getZ();
+            boolean onFoot=h.last.getWorld()==at.getWorld() && !p.isInsideVehicle() && !p.isFlying() && !p.isSwimming();
+            int actions=Blood.hour_record(2,clock,interval,onFoot?dx*dx+dz*dz:0,h.times);
             h.last=at;
-            if(clock-h.digging>100) h.mined=null;
-            if(h.miningCheck>=0 && clock>=h.miningCheck) {
-                h.miningCheck=-1;
-                if(clock>=h.nextMiningRoll) {
-                    h.nextMiningRoll=clock+interval;
-                    natural(p,List.of(),null,Trigger.STONE);
-                }
-            }
-            if(clock>=h.next) {
-                h.next=clock+interval;
-                natural(p,PERIODIC,null,Trigger.PERIODIC);
-            }
+            if((actions & 1)!=0) h.mined=null;
+            if((actions & 2)!=0) natural(p,null,Trigger.STONE);
+            if((actions & 4)!=0) natural(p,null,Trigger.PERIODIC);
         }
     }
 
@@ -170,13 +170,14 @@ public final class HollowHours extends JavaPlugin implements Listener {
         if(block.getType()==Material.DIAMOND_ORE || block.getType()==Material.DEEPSLATE_DIAMOND_ORE)
         {
             stories.diamond(ev.getPlayer());
-            natural(ev.getPlayer(),List.of(WRONG_ORE),Scene.center(block),Trigger.ORE);
+            natural(ev.getPlayer(),Scene.center(block),Trigger.ORE);
         }
     }
     private void recordMine(Player player,Block b) {
         if(!Scene.stone(b)) return;
-        History h=history(player); h.mined=b.getLocation(); h.digging=clock;
-        h.miningCheck=clock+8;
+        History h=history(player);
+        h.mined=b.getLocation();
+        Blood.hour_record(1,clock,interval,0,h.times);
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void door(PlayerInteractEvent ev) {
@@ -187,7 +188,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
         Player p=ev.getPlayer();
         Bukkit.getScheduler().runTask(this,()->{
             if(p.isOnline() && p.getWorld()==b.getWorld() && Scene.loaded(b.getLocation())
-                    && b.getBlockData() instanceof Door d && !d.isOpen()) natural(p,List.of(UNINVITED_GUEST),b.getLocation(),Trigger.DOOR);
+                    && b.getBlockData() instanceof Door d && !d.isOpen()) natural(p,b.getLocation(),Trigger.DOOR);
         });
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
@@ -199,10 +200,9 @@ public final class HollowHours extends JavaPlugin implements Listener {
         Player p=ev.getPlayer();
         Location bed=ev.getBed().getLocation();
         Bukkit.getScheduler().runTaskLater(this,()->{
-            if(p.isOnline() && p.getWorld()==bed.getWorld() && !p.isSleeping()
-                    && p.getLocation().distanceSquared(bed)<36 && (clock-mornings.getOrDefault(bed.getWorld().getUID(),-100)>0)
-                    && clock-mornings.getOrDefault(bed.getWorld().getUID(),-100)<=5)
-                natural(p,List.of(MESSAGE),bed,Trigger.WAKE);
+            if(p.isOnline() && p.getWorld()==bed.getWorld() && Blood.hour_wake(
+                    clock-mornings.getOrDefault(bed.getWorld().getUID(),-100L),p.getLocation().distanceSquared(bed),p.isSleeping()))
+                natural(p,bed,Trigger.WAKE);
         },2L);
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
@@ -211,41 +211,68 @@ public final class HollowHours extends JavaPlugin implements Listener {
                 || !ev.getWorld().isThundering()) return;
         double r=settings.get(LIGHTNING_WATCHER,"lightning-radius");
         for (Player p:ev.getWorld().getPlayers()) {
-            if(p.getLocation().distanceSquared(ev.getLightning().getLocation())<=r*r)
-                natural(p,List.of(LIGHTNING_WATCHER),ev.getLightning().getLocation(),null);
+            if(Blood.hour_flash(p.getLocation().distanceSquared(ev.getLightning().getLocation()),r))
+                natural(p,ev.getLightning().getLocation(),Trigger.LIGHTNING);
         }
     }
     private boolean wrongOre(Encounter e,Location context) {
-        Location at=context==null?e.player.getEyeLocation().add(e.player.getEyeLocation().getDirection()):context;
-        e.sound(at,"minecraft:entity.ghast.scream",1.3f);
-        e.sound(at,"minecraft:entity.player.hurt",.65f);
-        e.world.spawnParticle(Particle.BLOCK,at,45,.32,.32,.32,.08,Material.REDSTONE_BLOCK.createBlockData());
-        return e.run(1,t->false);
+        Location at=context!=null?context:e.player.getEyeLocation().add(e.player.getEyeLocation().getDirection());
+        if (!Scene.loaded(at)) return false;
+        double[] effect=new double[7];
+        int duration=Blood.hour_ore(at.getBlock().getBiome()==org.bukkit.block.Biome.ICE_CAVES,effect);
+        if (duration==0) return false;
+        e.sound(at,"minecraft:entity.ghast.scream",(float)effect[0]);
+        e.sound(at,"minecraft:entity.player.hurt",(float)effect[1]);
+        e.world.spawnParticle(Particle.BLOCK,at,(int)effect[2],effect[3],effect[3],effect[3],effect[4],
+                Material.REDSTONE_BLOCK.createBlockData());
+        if (effect[5]>0) {
+            e.world.playSound(at,Sound.BLOCK_BRITTLE_ICE_CRACK,SoundCategory.AMBIENT,(float)e.get("volume"),(float)effect[6]);
+            e.world.spawnParticle(Particle.FREEZING,at,(int)effect[5],effect[3],effect[3],effect[3],effect[4]);
+        }
+        return e.run(duration,t->true);
     }
-    private void natural(Player p,List<Scare> pool,Location context,Trigger trigger) {
-        if(p.isDead() || !p.isOnline() || p.getGameMode()==GameMode.SPECTATOR || p.isSleeping()) return;
+
+    private long playing(Player player) {
+        long mask=0;
+        for(Encounter scene:active) if(scene.player==player) mask |= scene.kind.bit;
+        return mask;
+    }
+
+    private List<Scare> queue(Player player, int event, long now) {
+        long[] due = new long[CATALOG.length];
+        if (event != RANDOM) {
+            for (Scare s : CATALOG) due[s.ordinal()] = cooldown.due(player.getUniqueId(),s);
+        }
+        int[] order=new int[CATALOG.length];
+        int count=Blood.hour_queue(event,enabled,playing(player),settings.flag("story.enabled")
+                && settings.flag("story.gift.enabled"),now,due,ThreadLocalRandom.current().nextInt(1,Integer.MAX_VALUE),order);
+        if (count < 0 || count > order.length) throw new IllegalStateException("Invalid scare queue");
+        List<Scare> plan=new ArrayList<>(count);
+        for (int i=0;i<count;i++) plan.add(CATALOG[order[i]]);
+        return plan;
+    }
+
+    private void natural(Player p, Location context, Trigger trigger) {
         long now=System.currentTimeMillis();
-        if(active.stream().anyMatch(e->e.player==p)) return;
-        if(ThreadLocalRandom.current().nextDouble(100)>=settings.number("timing.chance-percent")) return;
-        // A cooldown on an ordinary scare must never hide an event from a story.
-        if(trigger!=null && stories.tryNatural(p,trigger,context,now)) return;
-        if(pool.isEmpty() || !cooldown.ready(p.getUniqueId(),null,now)) return;
-        // A random permutation and the first runnable entry give every fitting scare equal odds.
-        List<Scare> choices=new ArrayList<>(pool);
-        Collections.shuffle(choices);
-        if(settings.flag("story.enabled") && settings.flag("story.gift.enabled")) choices.remove(GIFT);
-        for(Scare s:choices) {
-            if(!settings.enabled(s) || !cooldown.ready(p.getUniqueId(),s,now)) continue;
+        int blocked=(p.isDead()?1:0) | (p.isOnline()?0:2) | (p.getGameMode()==GameMode.SPECTATOR?4:0)
+                | (p.isSleeping()?8:0) | (playing(p)!=0?16:0);
+        int plan=Blood.hour_opportunity(trigger.ordinal(),blocked,settings.number("timing.chance-percent"),
+                ThreadLocalRandom.current().nextDouble(100),now,cooldown.due(p.getUniqueId(),null));
+        if ((plan & 1)!=0 && stories.tryNatural(p,trigger,context,now)) return;
+        if ((plan & 2)!=0) for(Scare s:queue(p,trigger.ordinal(),now)) {
             if(start(p,s,false,context)==null) { cooldown.start(p.getUniqueId(),s);return; }
         }
     }
+
     // null means the encounter actually started, otherwise the string explains a skipped attempt.
     private String start(Player p,Scare kind,boolean forced,Location context) {
-        if(active.stream().anyMatch(e->e.player==p && e.kind==kind)) return "That scare is already active for this player.";
+        int action=Blood.hour_start(kind.ordinal(),playing(p),forced,p.getWorld().getEnvironment()==World.Environment.NORMAL);
+        if(action<0) return "That scare is already active for this player.";
+        if(action==0) return "This scare needs a different world.";
         Encounter e=new Encounter(this,kind,p);
         boolean success=false;
         try {
-            if(kind==SCARECROW && !forced) e.approach=stories.approach(p);
+            if(action==2) e.approach=stories.approach(p);
             success=scene(e,forced,context);
             if(!success) return "No suitable location for "+kind.id+" near "+p.getName()+".";
             active.add(e);
@@ -261,8 +288,11 @@ public final class HollowHours extends JavaPlugin implements Listener {
             case BOTTOMLESS_PIT, MINECART, CEILING_CRAWLER -> Depths.start(e,forced);
             case WRONG_ORE -> wrongOre(e,context);
             case BIRCH_WALKER, CAMPSITE, LOST_CHILD -> Wild.start(e,forced);
+            case THE_PROCESSION, BORROWED_STRIDE, THE_BREAKAWAY, THE_FOLD, THE_SPLIT -> Walkers.start(e,forced);
+            case BELL_KEEPER, LANTERN_BEARER, THE_MARIONETTE, THE_SEAMSTRESS, SNOW_WIDOW,
+                 THE_MOULT, THE_DIVER, CHIMNEY_MAN, ANTLERED_GUEST, THE_NEGATIVE -> Apparitions.start(e,forced);
             case IRON_WITNESS, SOULS_REMEMBER, LAST_ENDERMAN -> Omens.start(e,forced);
-            case GIFT -> (forced || e.world.getEnvironment()==World.Environment.NORMAL) && Gift.scene(e,2,null,()->{});
+            case GIFT -> Gift.scene(e,2,null,()->{});
             case LAST_TORCH -> torches.start(e);
             case WITHER_SKELETON,SKULL_FOX,FORGOTTEN_MINER,STARING_HERD,SCARECROW,
                  PASSENGER,LIGHTNING_WATCHER,IMPOSTOR -> Creatures.start(e,forced);
@@ -281,11 +311,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
         boolean random=args[2].equalsIgnoreCase("random");
         Scare selected=Scare.named(args[2]);
         if(!random && selected==null) { sender.sendMessage("Unknown scare. Use tab completion for names.");return true; }
-        List<Scare> pool=new ArrayList<>();
-        if(random) {
-            for(Scare s:Scare.values()) if(settings.enabled(s)) pool.add(s);
-            Collections.shuffle(pool);
-        } else pool.add(selected);
+        List<Scare> pool=random?queue(p,RANDOM,0):List.of(selected);
         for(Scare s:pool) {
             String message=start(p,s,true,null);
             if(message==null) {

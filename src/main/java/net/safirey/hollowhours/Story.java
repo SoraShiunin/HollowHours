@@ -3,25 +3,20 @@ package net.safirey.hollowhours;
 import java.util.Locale;
 
 enum Story {
-    FORGOTTEN_MINER(Scare.OTHER_MINER, Scare.SOMETHING_WANTS_OUT, Scare.OTHER_MINER, Scare.LAST_TORCH, Scare.FORGOTTEN_MINER, Scare.OTHER_MINER),
-    REPLACEMENT(Scare.IMPOSTOR, Scare.OCCUPIED_BED, Scare.MESSAGE, Scare.WINDOW, Scare.OCCUPIED_BED, Scare.MESSAGE),
-    ABANDONED_CHILD(Scare.LOST_CHILD, Scare.CAMPSITE, Scare.CAMPSITE, Scare.MESSAGE, Scare.LOST_CHILD, Scare.LOST_CHILD),
-    SCARECROW(Scare.SCARECROW, Scare.SCARECROW, Scare.EXTRA_FOOTSTEPS, Scare.WINDOW, Scare.UNINVITED_GUEST, Scare.SCARECROW),
-    LAST_GUARDIAN(Scare.STARING_HERD, Scare.IRON_WITNESS, Scare.IRON_WITNESS, Scare.MESSAGE, Scare.IRON_WITNESS, Scare.IRON_WITNESS),
-    END_KNOWS_YOUR_NAME(Scare.LAST_ENDERMAN, Scare.LAST_ENDERMAN, Scare.LAST_ENDERMAN, Scare.MESSAGE, Scare.LAST_ENDERMAN, Scare.LAST_ENDERMAN),
-    PASSENGER(Scare.PASSENGER, Scare.EXTRA_FOOTSTEPS, Scare.OPEN_CHEST, Scare.OPEN_CHEST, Scare.OCCUPIED_BED, Scare.PASSENGER),
-    DESCENT(Scare.BOTTOMLESS_PIT, Scare.MINECART, Scare.CEILING_CRAWLER, Scare.LAST_TORCH, Scare.MINECART, Scare.BOTTOMLESS_PIT),
-    PRICE_OF_GREED(Scare.WRONG_ORE, Scare.OTHER_MINER, Scare.WRONG_ORE, Scare.SOULS_REMEMBER, Scare.MESSAGE, Scare.OTHER_MINER),
-    SILENT_FOREST(Scare.SKULL_FOX, Scare.STARING_HERD, Scare.BIRCH_WALKER, Scare.CAMPSITE, Scare.BIRCH_WALKER, Scare.BIRCH_WALKER),
-    GIFT(Scare.GIFT, Scare.GIFT, Scare.GIFT, Scare.GIFT, Scare.GIFT);
+    // Ordinals match blood/stories.blood. Player data continues to use the name.
+    FORGOTTEN_MINER, REPLACEMENT, ABANDONED_CHILD, SCARECROW, LAST_GUARDIAN,
+    END_KNOWS_YOUR_NAME, PASSENGER, DESCENT, PRICE_OF_GREED, SILENT_FOREST, GIFT;
 
     final String id=name().toLowerCase(Locale.ROOT);
     final int count;
     private final Scare[] scenes;
 
-    Story(Scare... scenes) {
-        this.scenes=scenes;
-        count=scenes.length;
+    Story() {
+        count=Blood.story_count(ordinal());
+        if(count<=0) throw new IllegalStateException("Missing story "+id);
+        scenes=new Scare[count];
+        Scare[] catalog=Scare.values();
+        for(int i=0;i<count;i++) scenes[i]=catalog[Blood.story_kind(ordinal(),i+1)];
     }
     static Story named(String id) {
         for(Story s:values()) if(s.id.equalsIgnoreCase(id)) return s;
@@ -112,19 +107,5 @@ enum Story {
         }).get(stage-1);
     }
 
-    enum Trigger { PERIODIC, WAKE, DOOR, ORE, BOARD, RETURN, STONE }
-    boolean accepts(int stage,Trigger event) {
-        if(kind(stage)==Scare.MESSAGE || (this==SCARECROW && stage==6)
-                || (this==ABANDONED_CHILD && stage==6) || (this==GIFT && stage==5))
-            return event==Trigger.WAKE;
-        if(kind(stage)==Scare.UNINVITED_GUEST) return event==Trigger.DOOR;
-        if(this==PASSENGER && (stage==1 || stage==6) && event==Trigger.BOARD) return true;
-        if(this==END_KNOWS_YOUR_NAME && stage==2 && event==Trigger.RETURN) return true;
-        if(this==FORGOTTEN_MINER && stage<=2 && event==Trigger.STONE) return true;
-        if(this==PRICE_OF_GREED) {
-            if(event==Trigger.ORE) return true;
-            if(stage==1) return false;
-        }
-        return event==Trigger.PERIODIC;
-    }
+    enum Trigger { PERIODIC, WAKE, DOOR, ORE, BOARD, RETURN, STONE, LIGHTNING }
 }

@@ -1,0 +1,247 @@
+namespace hollow
+
+// A bronze head with a flared lip, patina around the crown and two slits
+// that only light up at the last toll. The striker is a separate pendulum.
+priv fn light_bell(mut rows: [f64], v: Vision, p: FigPivot, strike: f64) {
+    fig_part(mut rows, v, p, 16, 14, 0.0, 0.155, 0.0, 0.21, 0.17, 0.17)
+    fig_part(mut rows, v, p, 17, 16, 0.0, 0.039, 0.0, 0.49, 0.108, 0.43)
+    fig_part(mut rows, v, p, 18, 12, 0.0, -0.164, 0.0, 0.644, 0.314, 0.536)
+    fig_part(mut rows, v, p, 19, 13, 0.0, -0.376, 0.0, 0.771, 0.124, 0.621)
+    fig_part(mut rows, v, p, 20, 16, 0.0, -0.476, 0.0, 0.913, 0.103, 0.728)
+    fig_part(mut rows, v, p, 21, 0, 0.0, -0.537, 0.0, 0.849, 0.052, 0.668)
+    let swing = 0.315*strike
+    let drop = std.f64.sqrt(0.47*0.47-swing*swing)
+    let (ax, ay, az) = fig_point(p, 0.0, -0.309, 0.067)
+    let (bx, by, bz) = fig_point(p, swing, -0.309-drop, 0.067)
+    fig_bone(mut rows, v, 22, 47, ax, ay, az, bx, by, bz, 0.054, 0.054)
+    fig_box(mut rows, v, 23, 12, bx, by, bz, 0.16, 0.17, 0.16, p.yaw, 0.0, 0.0)
+    fig_part(mut rows, v, p, 24, 0, 0.0, -0.21, 0.268, 0.526, 0.113, 0.027)
+    let eyes: i32 = if v.tick >= 82 { 26 } else { 1 }
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        fig_part(mut rows, v, p, 25+i, eyes, side*0.143, -0.21, 0.282, 0.048, 0.080, 0.012)
+    }
+}
+
+// One measured pace per toll. One heel stays planted while the other toe
+// clears the hem. The second foot catches up in the echo of the strike.
+priv fn fig_bell_keeper(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f64]) -> i32 {
+    let tick = v.tick
+    let beat = std.num.min(tick/32, 2)
+    let t = tick-32*beat
+    let lead = if beat == 1 { -v.sign } else { v.sign }
+    let stride = 1.17
+    let start = stride*beat.to_f64()
+    let first = fig_ease(t, 6, 12)
+    let second = fig_ease(t, 17, 12)
+    let z = start + stride*0.5*(first+second)
+    let bow = fig_ease(tick, 94, 14)
+    let plant = fig_ease(t, 16, 3) - fig_ease(t, 19, 6)
+    let rise = 0.026*(4.0*first*(1.0-first)+4.0*second*(1.0-second)) - 0.09*plant
+    let shift = -0.085*lead*(4.0*first*(1.0-first)-4.0*second*(1.0-second))
+    let pull = fig_ease(t, 0, 7)
+    let swing = lead*(0.12*pull-0.44*fig_ease(t, 7, 11)
+                    +0.48*fig_ease(t, 18, 7)-0.16*fig_ease(t, 25, 7))
+    let strike = lead*(first-1.53*fig_ease(t, 18, 6)
+                     +0.76*fig_ease(t, 24, 5)-0.23*fig_ease(t, 29, 3))
+    state[0] += 0.18*(v.face-state[0])
+    fig_root(mut cue, shift, z)
+    if t >= 12 && t <= 25 { cue[10] = 1.0 }
+    if t == 0 { fig_sound(mut cue, 3, 0.58, 0.63) }
+    if t == 18 {
+        fig_sound(mut cue, 1, 0.94-0.19*beat.to_f64(), 0.87)
+        fig_fx(mut cue, 8, shift+0.2*lead, 2.03+rise, z+0.55, 3)
+    }
+    if t == 29 { fig_sound(mut cue, 25, 0.6, 0.61) }
+    if tick == 103 { fig_sound(mut cue, 2, 0.56, 0.77) }
+
+    let shoulder = 1.74+rise-0.10*bow
+    let chest_z = z+0.19*bow
+    fig_bone(mut rows, v, 0, 2, 0.0, 0.85, z, shift, shoulder, chest_z, 0.606, 0.455)
+    fig_box(mut rows, v, 1, 1, shift, shoulder, chest_z, 1.025, 0.235, 0.548, 0.0, 0.0, -0.11*swing)
+    fig_bone(mut rows, v, 2, 24, 0.0, 0.73, z+0.279, shift, shoulder+0.056, chest_z+0.284, 0.15, 0.048)
+    let head = fig_pivot(shift, 2.56+rise-0.20*bow, z+0.125+0.33*bow,
+                           state[0]*0.55, -0.13-0.31*bow, swing+0.17*bow*v.sign)
+    let (nx, ny, nz) = fig_point(head, 0.0, -0.207, -0.17)
+    fig_bone(mut rows, v, 3, 47, shift, shoulder, chest_z-0.11, nx, ny, nz, 0.24, 0.18)
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        let step = if side == lead { first } else { second }
+        let boot_z = start+stride*step
+        let lift = 0.19*4.0*step*(1.0-step)
+        let x = 0.191*side
+        let hem_z = z+0.49*(boot_z-z)
+        let knee_y = 0.46+lift
+        let lower = 4+3*i
+        fig_bone(mut rows, v, lower, 50, x, 1.066+rise, z, x, knee_y, hem_z, 0.364, 0.518)
+        fig_bone(mut rows, v, lower+1, 4, x, knee_y+0.06, hem_z, x, lift+0.11, boot_z, 0.164, 0.19)
+        fig_box(mut rows, v, lower+2, 47, x, lift+0.095, boot_z+0.056,
+                0.236, 0.19, 0.351, 0.0, 0.0, 0.0)
+        let arm = 10+3*i
+        let elbow_x = shift+side*(0.563+0.126*bow)
+        let elbow_z = chest_z+0.22*(z-boot_z)-0.066
+        let hand_x = shift+side*(0.578-0.38*bow)
+        let hand_y = 0.72+rise+0.30*bow
+        let hand_z = chest_z+0.13+0.42*(z-boot_z)+0.32*bow
+        fig_bone(mut rows, v, arm, 3, shift+side*0.425, shoulder, chest_z,
+                 elbow_x, shoulder-0.54, elbow_z, 0.256, 0.283)
+        fig_bone(mut rows, v, arm+1, 50, elbow_x, shoulder-0.50, elbow_z,
+                 hand_x, hand_y, hand_z, 0.236, 0.267)
+        fig_box(mut rows, v, arm+2, 13, hand_x, hand_y-0.072, hand_z, 0.177, 0.232, 0.19,
+                0.0, -0.61*bow, -side*0.39*bow)
+    }
+    light_bell(mut rows, v, head, strike)
+    27
+}
+
+// Elbow on the intersection of two equal reach spheres. Project the elbow
+// pole away from the ribs so it bends outward as the hand circles the cage.
+priv fn light_arm(mut rows: [f64], v: Vision, row: u64, side: f64,
+                  ax: f64, ay: f64, az: f64, hx: f64, hy: f64, hz: f64) {
+    let dx = hx-ax
+    let dy = hy-ay
+    let dz = hz-az
+    let d2 = std.num.max(0.001, dx*dx+dy*dy+dz*dz)
+    let dot = (0.65*side*dx-0.8*dz)/d2
+    let px = 0.65*side-dx*dot
+    let py = -dy*dot
+    let pz = -0.8-dz*dot
+    let reach = std.num.max(0.0, 0.621*0.621-d2*0.25)
+    let scale = std.f64.sqrt(reach/std.num.max(0.00001, px*px+py*py+pz*pz))
+    let ex = (ax+hx)*0.5+px*scale
+    let ey = (ay+hy)*0.5+py*scale
+    let ez = (az+hz)*0.5+pz*scale
+    fig_bone(mut rows, v, row, 37, ax, ay, az, ex, ey, ez, 0.121, 0.137)
+    fig_bone(mut rows, v, row+1, 39, ex, ey, ez, hx, hy, hz, 0.074, 0.093)
+    fig_box(mut rows, v, row+2, 6, hx, hy, hz, 0.136, 0.154, 0.129, 0.0, 0.0, -side*0.11)
+}
+
+// The two dark holes are already present in the glass. They only become
+// luminous in the silence after the flame goes out.
+priv fn light_cage(mut rows: [f64], v: Vision, p: FigPivot, dark: i32) {
+    fig_part(mut rows, v, p, 18, 47, 0.0, -0.086, 0.0, 0.061, 0.188, 0.072)
+    fig_part(mut rows, v, p, 19, 14, 0.0, -0.188, 0.0, 0.473, 0.096, 0.391)
+    fig_part(mut rows, v, p, 20, 47, 0.0, -0.618, 0.0, 0.488, 0.093, 0.405)
+    let glow: i32 = if dark >= 0 { 0 } else { 27 }
+    fig_part(mut rows, v, p, 21, glow, 0.0, -0.402, 0.0, 0.343, 0.367, 0.284)
+    for i in 0..4 {
+        let x = if i%2 == 0 { -0.187 } else { 0.187 }
+        let z = if i < 2 { -0.15 } else { 0.15 }
+        fig_part(mut rows, v, p, 22+i, 47, x, -0.405, z, 0.049, 0.384, 0.049)
+    }
+    let sockets: i32 = if dark >= 6 { 28 } else { 1 }
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        fig_part(mut rows, v, p, 26+i, sockets, side*0.086, -0.398, 0.146,
+                   0.044, 0.084, 0.018)
+    }
+}
+
+priv fn fig_lantern_bearer(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f64]) -> i32 {
+    let tick = v.tick
+    let side = v.sign
+    let progress = fig_ramp(tick, 6, 40)
+    let z = 2.64*progress
+    let (stride, lift) = fig_stride(z, 0.66)
+    let motion = std.num.min(1.0, 8.0*std.num.min(progress, 1.0-progress))
+    let gait = motion*lift
+    let sway = -0.052*gait
+    let hoist = fig_ease(tick, 43, 22)
+    let seat = fig_ease(tick, 58, 12)
+    let release = fig_ease(tick, 72, 10)
+    let lower = fig_ease(tick, 81, 11)
+    // Crouching once the hand reaches the wick extinguishes it early.
+    if tick >= 90 && state[1] == 0.0 && (v.sneak || tick >= 97) {
+        state[1] = tick.to_f64()
+    }
+    let dark = if state[1] == 0.0 { -1 } else { tick-state[1].to_i32() }
+    let blot = fig_ease(tick, 75, 15)-fig_ease(dark, 0, 6)
+    let lunge = fig_ease(dark, 11, 5)
+    let shoulder = 1.89-0.044*stride.abs()-0.068*lunge
+    let chest_z = z+0.04+0.31*lunge
+    fig_root(mut cue, sway, z)
+    if (tick >= 61 && tick <= 77) || dark >= 0 { cue[10] = 1.0 }
+
+    // Long bare shins and a short iron cuirass, with the spine still visible.
+    for i in 0..2 {
+        let sign = if i == 0 { -1.0 } else { 1.0 }
+        let row = i*3
+        let lift_y = std.num.max(0.0, -sign*gait)*0.188
+        let ankle_z = z-sign*stride*0.33
+        let knee_z = z+0.112+0.67*lift_y-sign*stride*0.143
+        fig_bone(mut rows, v, row, 37, sway+sign*0.128, 1.114, z,
+                 sign*0.153, 0.602+lift_y*0.6, knee_z, 0.133, 0.156)
+        fig_bone(mut rows, v, row+1, 39, sign*0.153, 0.629+lift_y*0.6, knee_z,
+                 sign*0.147, 0.066+lift_y, ankle_z, 0.085, 0.089)
+        fig_box(mut rows, v, row+2, 6, sign*0.147, 0.066+lift_y, ankle_z+0.085,
+                0.117, 0.108, 0.277, 0.0, sign*0.085, 0.0)
+    }
+    fig_box(mut rows, v, 6, 4, sway, 1.121, z, 0.382, 0.164, 0.272, 0.0, 0.0, -sway)
+    fig_bone(mut rows, v, 7, 6, sway, 1.15, z, sway, shoulder, chest_z, 0.148, 0.127)
+    fig_bone(mut rows, v, 8, 35, sway, 1.396, z+0.44*(chest_z-z), sway, shoulder, chest_z,
+             0.348, 0.281)
+    fig_box(mut rows, v, 9, 14, sway, shoulder-0.175, chest_z, 0.417, 0.227, 0.303,
+            0.0, 0.30*sway, -0.086*side)
+    fig_box(mut rows, v, 10, 37, sway, shoulder, chest_z, 0.714, 0.139, 0.23, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 11, 1, sway, shoulder+0.119, chest_z, 0.184, 0.204, 0.181, 0.0, 0.0, 0.0)
+
+    // The wrist follows a high arc in front of the ribs. It must lift the
+    // bottom of the cage over the stump before bringing the cage inward.
+    let pendulum = std.f64.sin((tick.to_f64()-1.0)*std.f64.PI/10.0)
+    let wandering = 1.0-seat
+    let arc = 4.0*hoist*(1.0-hoist)
+    let lamp_x = sway+side*0.674*wandering
+    let lamp_y = shoulder-0.714+1.603*hoist+0.082*arc
+    let lamp_z = chest_z+(0.216+0.15*stride+0.355*arc)*wandering
+    let grip_x = lamp_x+side*0.643*release
+    let grip_y = lamp_y-1.534*lower
+    let grip_z = lamp_z+0.29*release
+    light_arm(mut rows, v, 15, side, sway+side*0.302, shoulder, chest_z,
+              grip_x, grip_y, grip_z)
+    let spare_x = sway-side*(0.389-0.305*blot)
+    let spare_y = shoulder-1.086+1.576*blot
+    let spare_z = chest_z+0.111+0.25*blot+0.296*std.f64.sin(std.f64.PI*blot)+0.211*side*stride
+    light_arm(mut rows, v, 12, -side, sway-side*0.302, shoulder, chest_z,
+              spare_x, spare_y, spare_z)
+    state[0] += 0.21*(v.face-state[0])
+    let turn = state[0]*fig_ease(tick, 69, 12)
+    let roll = side*(0.106*pendulum*wandering+0.26*fig_ease(dark, 6, 4)-0.25*lunge)
+    let lamp = fig_pivot(lamp_x, lamp_y, lamp_z, turn, -0.19*stride+0.13*lunge, roll)
+    light_cage(mut rows, v, lamp, dark)
+
+    if tick == 0 { fig_sound(mut cue, 5, 0.64, 0.8) }
+    if tick >= 11 && tick <= 41 && (tick-11)%10 == 0 {
+        fig_sound(mut cue, 19, 0.69, 0.70)
+    }
+    if tick == 48 { fig_sound(mut cue, 3, 0.58, 0.88) }
+    if tick == 70 { fig_sound(mut cue, 37, 0.73, 0.67) }
+    if dark < 0 && tick%12 == 0 {
+        let (x, y, depth) = fig_point(lamp, 0.0, -0.215, 0.157)
+        fig_fx(mut cue, 1, x, y, depth, 1)
+    }
+    if dark == 0 {
+        fig_sound(mut cue, 38, 0.63, 1.0)
+        fig_fx(mut cue, 2, lamp_x, lamp_y-0.238, lamp_z+0.18, 7)
+    }
+    if dark == 12 { fig_sound(mut cue, 36, 0.77, 0.82) }
+    28
+}
+
+test "figure bells toll at the heel strike and the lantern darkens before it looks back" {
+    let state: [f64; 16] = [0.0; 16]
+    let cue: [f64; 12] = [0.0; 12]
+    let rows: [f64; 308] = [0.0; 308]
+    for i in 0..3 {
+        let t = 18+32*i.to_i32()
+        assert fig_bell_keeper(fig_sample(t), mut state, mut cue, mut rows) == 27
+        assert cue[2] == 1.0 && (cue[1]-1.17*(0.5+i.to_f64())).abs() < 0.08
+        let expected = if i == 2 { 26.0 } else { 1.0 }
+        assert rows[25*11] == expected
+    }
+    assert fig_lantern_bearer(fig_sample(70), mut state, mut cue, mut rows) == 28
+    assert rows[21*11] == 27.0 && (cue[1]-2.64).abs() < 0.00001
+    assert fig_lantern_bearer(fig_sample(97), mut state, mut cue, mut rows) == 28
+    assert rows[21*11] == 0.0 && rows[26*11] == 1.0
+    assert fig_lantern_bearer(fig_sample(103), mut state, mut cue, mut rows) == 28
+    assert rows[26*11] == 28.0 && rows[27*11] == 28.0
+}

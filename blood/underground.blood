@@ -1,0 +1,459 @@
+namespace hollow
+
+// The three subterranean arcs share actions. The Java side owns Bukkit handles
+// and samples the actual world. No scene stores equipment, UUIDs or locations here.
+priv const CAVE_MINER: i32 = 0
+priv const CAVE_DESCENT: i32 = 7
+priv const CAVE_GREED: i32 = 8
+priv const CAVE_INVESTIGATE: i32 = 1
+priv const CAVE_FLEE: i32 = 2
+
+priv const CAVE_FORCED: i32 = 2
+priv const CAVE_EVENT: i32 = 1
+priv const CAVE_SCREAM: i32 = 2
+priv const CAVE_FALL: i32 = 9
+
+// Action IDs are the host's UndergroundStories action table. A refused scene
+// returns zero so an opportunity can continue to the next eligible story.
+@export("cave_chapter")
+pub fn cave_chapter(story: i32, stage: i32, source: i32, quiet: i32) -> i32 {
+    if story == CAVE_MINER {
+        return match stage {
+            1 => 1,
+            2 => if source == CAVE_FORCED || (quiet >= 3 && quiet <= 100) { 1 } else { 0 },
+            3 => CAVE_SCREAM,
+            4 => 3,
+            5 => 4,
+            6 => 5,
+            _ => 0
+        }
+    }
+    if story == CAVE_DESCENT {
+        return match stage {
+            1 => 1,
+            2 => 6,
+            3 => 1,
+            4 => 7,
+            5 => 8,
+            6 => CAVE_FALL,
+            _ => 0
+        }
+    }
+    if story == CAVE_GREED {
+        return match stage {
+            1 => if source == CAVE_FORCED || source == CAVE_EVENT { 1 } else { 0 },
+            2 => 10,
+            3 => 11,
+            4 => 12,
+            5 => 13,
+            6 => 14,
+            _ => 0
+        }
+    }
+    return 0
+}
+
+// Shared shaft. The phantom accelerates up the column. The double hangs
+// above it longer for a player who investigated before dropping out of sight.
+// Layout: depth, offset from eye level, required look dot, probe count, pause.
+@export("cave_shaft")
+pub fn cave_shaft(action: i32, forced: bool, pitch: f64, response: i32, mut plan: [f64]) -> i32 {
+    if plan.len() < 5 || (!forced && pitch < 35.0) { return 0 }
+    let falling = action == CAVE_FALL
+    plan[0] = if forced { 6.0 } else if falling { 10.0 } else { 14.0 }
+    plan[1] = if falling { -1.5 } else { 0.0 }
+    plan[2] = if forced { -1.0 } else if falling { 0.74 } else { 0.75 }
+    plan[3] = 4.0
+    let pause: i32 = if response == CAVE_INVESTIGATE { 26 } else if response == CAVE_FLEE { 3 } else { 12 }
+    plan[4] = if falling { pause.to_f64() } else { 0.0 }
+    return if falling { pause + 24 } else { 32 }
+}
+
+// Return the cue to fire at this position (1 scream, 2 swoop, 3 reach, 4 impact).
+@export("cave_shaft_tick")
+pub fn cave_shaft_tick(tick: i32, depth: f64, pause: i32, response: i32, mut frame: [f64]) -> i32 {
+    if frame.len() < 1 { return -1 }
+    if pause == 0 {
+        let u = tick.to_f64() / 32.0
+        frame[0] = (depth + 2.0) * u * u * u
+        return if tick == 19 { 1 } else if tick == 30 { 2 } else { 0 }
+    }
+    let u = std.num.max(0, tick - pause).to_f64() / 24.0
+    frame[0] = -depth * u * u
+    if tick == pause && response == CAVE_INVESTIGATE { return 3 }
+    return if tick == pause + 20 { 4 } else { 0 }
+}
+
+// A line of at least five rails is required, including the stop itself.
+@export("cave_track")
+pub fn cave_track(mut limits: [f64]) -> i32 {
+    if limits.len() < 2 { return 0 }
+    limits[0] = 3.0
+    limits[1] = 0.85
+    return 8
+}
+
+priv const CAVE_RIDER: i32 = 0
+priv const CAVE_COPY: i32 = 2
+priv const CAVE_REVEAL_DELAY: i32 = 42
+
+@export("cave_cart")
+pub fn cave_cart(steps: i32, forced: bool, light: i32, mode: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 2 || steps < 4 || steps > 8 || (!forced && light > 7) { return 0 }
+    plan[0] = steps * 5
+    plan[1] = if mode == CAVE_COPY { 1 } else { 0 }
+    return plan[0] + 84
+}
+
+priv const CAVE_MOVE: i32 = 1
+priv const CAVE_CHAIN: i32 = 2
+priv const CAVE_BRAKE: i32 = 4
+priv const CAVE_MOUNT_COPY: i32 = 8
+priv const CAVE_WATCH: i32 = 16
+priv const CAVE_BOARD: i32 = 32
+priv const CAVE_RATTLE: i32 = 64
+priv const CAVE_CHECK_TRACK: i32 = 128
+
+// Return -1 to abort, otherwise the simultaneous action mask for this tick.
+// The rider is only seated after braking because a mounted vehicle cannot teleport.
+@export("cave_cart_tick")
+pub fn cave_cart_tick(tick: i32, arrival: i32, mode: i32, occupied: bool, distance_sq: f64, mut position: [f64]) -> i32 {
+    if position.len() < 1 || arrival < 1 { return -1 }
+    let reveal = arrival + CAVE_REVEAL_DELAY
+    let copy = mode == CAVE_COPY
+    if !copy && occupied && tick <= reveal { return -1 }
+    if tick <= arrival {
+        let u = tick.to_f64() / arrival.to_f64()
+        position[0] = 1.0 - std.f64.pow(1.0 - u, 1.45)
+        let actions = CAVE_MOVE
+        if tick % 6 == 0 { actions += CAVE_CHAIN }
+        if tick == arrival {
+            actions += CAVE_BRAKE
+            if copy { actions += CAVE_MOUNT_COPY }
+        }
+        return actions
+    }
+    if copy {
+        return if tick == arrival + 12 { CAVE_WATCH + CAVE_RATTLE } else { CAVE_WATCH }
+    }
+    if tick > reveal { return 0 }
+    if distance_sq < 0.85 { return -1 }
+    if tick == reveal && mode == CAVE_RIDER {
+        return CAVE_CHECK_TRACK + CAVE_BOARD + CAVE_RATTLE
+    }
+    return CAVE_CHECK_TRACK
+}
+
+@export("cave_ceiling")
+pub fn cave_ceiling(forced: bool, skylight: i32, mut limits: [f64], mut angles: [f64]) -> i32 {
+    if limits.len() < 6 || angles.len() < 6 || (!forced && skylight > 0) { return 0 }
+    limits[0] = 9.0
+    limits[1] = 2.4
+    limits[2] = 2.52
+    limits[3] = 0.5
+    limits[4] = 12.0
+    limits[5] = 6.0
+    angles[0] = 0.0
+    angles[1] = 0.65
+    angles[2] = -0.65
+    angles[3] = 1.55
+    angles[4] = -1.55
+    angles[5] = std.f64.PI
+    return 58
+}
+
+// Approach horizontally, hitch up to the ceiling, then dive. The rib legs
+// and skeleton use the same path so their contact points agree at keyframes.
+priv fn cave_gait(t: i32) -> (f64, f64, f64) {
+    if t <= 36 {
+        return (t.to_f64() / 36.0, -0.075 * std.f64.abs(std.f64.sin(t.to_f64() * 0.52)), 0.0)
+    }
+    let dive = std.num.max(0, t - 50).to_f64() / 8.0
+    return (1.0, 0.0, dive * dive)
+}
+
+// Frame fields are the path fraction, vertical sway, fall fraction and
+// skeleton material choice. The mask selects footsteps, swoop and impact.
+@export("cave_crawl_tick")
+pub fn cave_crawl_tick(t: i32, ice: bool, mut pose: [f64]) -> i32 {
+    if pose.len() < 4 { return -1 }
+    let (progress, bob, dive) = cave_gait(t)
+    pose[0] = progress
+    pose[1] = bob
+    pose[2] = dive
+    pose[3] = if ice { 1.0 } else { 0.0 }
+    if t == 58 { return if ice { 8 } else { 4 } }
+    if t == 51 { return 2 }
+    if t > 0 && t <= 36 && t % 6 == 0 { return 1 }
+    return 0
+}
+
+// A box pivot is at its center. Rotate the long local Y axis until its
+// two ends land on the supplied joints. The small overlap covers seams.
+priv fn cave_bone(mut parts: [f64], i: u64, yaw: f64, right: f64, forward: f64, travel: f64, width: f64,
+                  x: f64, y: f64, z: f64, end_x: f64, end_y: f64, end_z: f64) {
+    let cx = (x + end_x) * 0.5
+    let cz = (z + end_z) * 0.5 + travel
+    let dx = end_x - x
+    let dy = end_y - y
+    let dz = end_z - z
+    let yz = dy * dy + dz * dz
+    let length = std.f64.sqrt(dx * dx + yz) + width * 0.46
+    display_part(mut parts[i..i+10], right * cx + forward * cz, (y + end_y) * 0.5,
+                 -forward * cx + right * cz, width, length, width, yaw, std.f64.atan2(dz, dy),
+                 -std.f64.atan2(dx, std.f64.sqrt(yz)))
+}
+
+// Six hooked legs. Tripods alternate every six ticks, anchoring a foot
+// to the same patch of roof during stance and lifting it on the return.
+// The host applies one twelve-box pose per interpolation interval.
+@export("cave_legs")
+pub fn cave_legs(tick: i32, dx: f64, dz: f64, mut parts: [f64]) -> i32 {
+    if tick > 50 || parts.len() < 120 { return -1 }
+    if tick > 0 && tick % 3 != 1 { return 0 }
+    let distance = std.f64.sqrt(dx * dx + dz * dz)
+    if distance < 0.01 { return -1 }
+    let right = dz / distance
+    let forward = dx / distance
+    let yaw = std.f64.atan2(dx, dz)
+    let interpolation: i32 = if tick == 0 { 0 } else { std.num.min(3, 50 - tick) }
+    let t = tick + interpolation
+    let (progress, bob, _) = cave_gait(t)
+    let travel = distance * progress
+    let grip = std.f64.smoothstep(32.0, 38.0, t.to_f64())
+    let tuck = std.f64.smoothstep(43.0, 50.0, t.to_f64())
+    for leg in 0..6 {
+        let side: f64 = if leg % 2 == 0 { -1.0 } else { 1.0 }
+        let pair = (leg / 2).to_f64() - 1.0
+        let phase = (t + ((leg + leg / 2) % 2).to_i32() * 6) % 12
+        let stride = (3.0 - std.f64.abs(phase.to_f64() - 6.0)) * distance / 36.0 * (1.0 - grip)
+        let lift = if phase < 6 { 0.23 * std.f64.sin(phase.to_f64() * std.f64.PI / 6.0) * (1.0 - grip) } else { 0.0 }
+        let joint_x = side * (0.73 + 0.11 * grip - 0.60 * tuck)
+        let joint_y = 1.62 + bob + 0.12 * grip - 0.34 * tuck
+        let joint_z = pair * (0.37 - 0.25 * tuck) + stride * 0.45
+        let end_x = side * (0.54 + 0.08 * grip - 0.45 * tuck)
+        let end_y = 2.48 - lift - 0.79 * tuck
+        let end_z = pair * (0.70 - 0.58 * tuck) + stride
+        cave_bone(mut parts, leg * 20, yaw, right, forward, travel, 0.113,
+                  side * 0.13, 1.13 + bob, pair * 0.095, joint_x, joint_y, joint_z)
+        cave_bone(mut parts, leg * 20 + 10, yaw, right, forward, travel, 0.071,
+                  joint_x, joint_y, joint_z, end_x, end_y, end_z)
+    }
+    return interpolation
+}
+
+// Mining sounds. The scream comes from behind if the player ran last time.
+@export("cave_echo")
+pub fn cave_echo(action: i32, forced: bool, skylight: i32, height: f64, mut plan: [f64]) -> i32 {
+    if plan.len() < 2 || (!forced && skylight > 0 && height > 32.0) { return 0 }
+    let scream = action == CAVE_SCREAM
+    plan[0] = if scream { 0.5 } else { std.f64.HALF_PI }
+    plan[1] = 4.0
+    return if scream { 56 } else { 78 }
+}
+
+@export("cave_echo_tick")
+pub fn cave_echo_tick(tick: i32, action: i32, response: i32, mut frame: [f64]) -> i32 {
+    if frame.len() < 1 { return -1 }
+    let scream = action == CAVE_SCREAM
+    if tick % 7 == 1 && (!scream || tick < 30) {
+        frame[0] = std.f64.min(3.0, tick.to_f64() * 0.045)
+        let hit: i32 = if tick % 28 == 22 { 2 } else { 1 }
+        return if response == CAVE_INVESTIGATE { hit + 4 } else { hit }
+    }
+    if scream && tick == 37 { return if response == CAVE_FLEE { 16 } else { 8 } }
+    return 0
+}
+
+// Location probes are polar offsets from the player's facing direction.
+// Return the number of ordered candidates. The ring tries three radii on
+// each bearing, while the ambush fans out from the center of the view.
+priv const CAVE_MINER_WAVE: i32 = 3
+priv const CAVE_RELICS: i32 = 5
+priv const CAVE_AMBUSH: i32 = 7
+priv const CAVE_CIRCLE: i32 = 14
+
+@export("cave_sites")
+pub fn cave_sites(action: i32, distance_sq: f64, mut limits: [f64], mut probes: [f64]) -> i32 {
+    if probes.len() < 48 || limits.len() < 7 { return 0 }
+    // Required sites, maximum sites, separation squared, allowed vertical
+    // search, height for sight ray, actor height and search group size.
+    limits[0] = 1.0
+    limits[1] = 1.0
+    limits[2] = 1.5
+    limits[3] = 2.0
+    limits[4] = 0.25
+    limits[5] = 1.0
+    limits[6] = 1.0
+    if action == CAVE_RELICS {
+        if distance_sq < 0.0 || distance_sq > 144.0 { return 0 }
+        for i in 0..17 {
+            probes[2*i] = i.to_f64() * std.f64.PI / 4.0
+            probes[2*i+1] = if i == 0 { 0.0 } else if i < 9 { 1.5 } else { 2.5 }
+        }
+        return 17
+    }
+    if action == CAVE_AMBUSH {
+        limits[0] = 2.0
+        limits[1] = 4.0
+        limits[3] = 8.0
+        limits[5] = 2.0
+        for i in 0..13 {
+            let sign: f64 = if i % 2 == 0 { 1.0 } else { -1.0 }
+            probes[2*i] = ((i + 1) / 2).to_f64() * sign * 0.27
+            probes[2*i+1] = 3.2
+        }
+        return 13
+    }
+    if action == CAVE_MINER_WAVE {
+        // A ray search through Scene.spot takes a minimum and maximum radius.
+        probes[0] = 3.0
+        probes[1] = 9.0
+        limits[5] = 2.0
+        return 1
+    }
+    if action == CAVE_CIRCLE {
+        limits[0] = 3.0
+        limits[1] = 8.0
+        limits[3] = 1.0
+        limits[4] = 1.5
+        limits[5] = 2.0
+        limits[6] = 3.0
+        for i in 0..24 {
+            probes[2*i] = (i / 3).to_f64() * std.f64.PI / 4.0
+            probes[2*i+1] = if i % 3 == 0 { 2.8 } else if i % 3 == 1 { 1.8 } else { 3.8 }
+        }
+        return 24
+    }
+    return 0
+}
+
+@export("cave_site_fits")
+pub fn cave_site_fits(action: i32, player_distance_sq: f64, delta_y: f64) -> bool {
+    if action == CAVE_RELICS { return player_distance_sq > 1.0 }
+    if action == CAVE_AMBUSH { return delta_y >= -0.6 }
+    return true
+}
+
+@export("cave_duration")
+pub fn cave_duration(action: i32) -> i32 {
+    if action == CAVE_RELICS { return 160 }
+    if action == CAVE_CIRCLE { return 100 }
+    return 0
+}
+
+@export("cave_relic_tick")
+pub fn cave_relic_tick(tick: i32, distance_sq: f64, answered: bool, response: i32) -> i32 {
+    if answered || tick <= 10 || distance_sq >= 5.0 { return 0 }
+    if response == CAVE_INVESTIGATE { return 1 }
+    if response == CAVE_FLEE { return 2 }
+    return 3
+}
+
+@export("cave_reveal")
+pub fn cave_reveal(total: i32, darkness: i32) -> i32 {
+    return std.num.max(1, total - darkness)
+}
+
+@export("cave_creep")
+pub fn cave_creep(dx: f64, dz: f64) -> f64 {
+    let squared = dx * dx + dz * dz
+    return if squared > 1.0 { 0.043 / std.f64.sqrt(squared) } else { 0.0 }
+}
+
+@export("cave_circle_tick")
+pub fn cave_circle_tick(tick: i32, response: i32) -> i32 {
+    if tick == 65 {
+        if response == CAVE_INVESTIGATE { return 2 }
+        if response == CAVE_FLEE { return 3 }
+        return 4
+    }
+    return if tick % 8 == 0 { 1 } else { 0 }
+}
+
+// The largest component intersects the visible cube face. Start the bead
+// just outside that face, so it remains visible without changing ore blocks.
+@export("cave_ore_face")
+pub fn cave_ore_face(x: f64, y: f64, z: f64) -> f64 {
+    let largest = std.f64.max(std.f64.abs(x), std.f64.max(std.f64.abs(y), std.f64.abs(z)))
+    return if largest < 0.55 { 0.0 } else { 0.53 / largest }
+}
+
+@export("cave_veins")
+pub fn cave_veins(mut limits: [i32]) -> i32 {
+    if limits.len() < 2 { return 0 }
+    limits[0] = 6
+    limits[1] = 5
+    return 64
+}
+
+@export("cave_ore_source")
+pub fn cave_ore_source(count: i32, source: i32) -> i32 {
+    if count > 0 { return 1 }
+    if source == CAVE_EVENT { return 2 }
+    return if source == CAVE_FORCED { 3 } else { 0 }
+}
+
+// Each sixteen-tick drip grows, necks down, drops and fades. Send the next
+// interpolated keyframe two ticks ahead, with the old bead fully contracted
+// before the new one appears. Particle and sound cadence matches the ore hit.
+@export("cave_drip_tick")
+pub fn cave_drip_tick(tick: i32, mut pose: [f64]) -> i32 {
+    if pose.len() < 5 { return -1 }
+    if tick != 0 && tick % 2 == 0 { return 0 }
+    let actions: i32 = 1
+    if tick % 4 == 1 { actions += 2 }
+    if tick % 16 == 1 { actions += 4 }
+    let phase = if tick == 0 { 0.0 } else { ((tick + 1) % 16).to_f64() }
+    let grow = std.f64.smoothstep(0.0, 7.0, phase)
+    let pinch = std.f64.smoothstep(6.0, 10.0, phase)
+    let drop = std.f64.max(0.0, phase - 8.0)
+    let scale = 1.0 - std.f64.smoothstep(11.0, 15.0, phase)
+    pose[0] = -0.105 * grow - 0.018 * drop * drop
+    pose[1] = 0.012 + (0.087 * grow - 0.037 * pinch) * scale
+    pose[2] = 0.012 + (0.195 * grow - 0.071 * pinch) * scale
+    pose[3] = (0.07 - 0.18 * pinch) * grow
+    pose[4] = if tick == 0 { 0.0 } else { 2.0 }
+    return actions
+}
+
+test "cave keeps the minecart empty until the reveal and seats the copy at rest" {
+    let point: Vec<f64> = Vec.filled(1, 0.0)
+    assert cave_cart_tick(30, 30, CAVE_COPY, false, 1.0, mut point) == CAVE_MOVE + CAVE_BRAKE + CAVE_CHAIN + CAVE_MOUNT_COPY
+    assert point[0] == 1.0
+    assert cave_cart_tick(71, 30, CAVE_RIDER, false, 1.0, mut point) == CAVE_CHECK_TRACK
+    assert cave_cart_tick(72, 30, CAVE_RIDER, false, 1.0, mut point) == CAVE_CHECK_TRACK + CAVE_BOARD + CAVE_RATTLE
+    assert cave_cart_tick(72, 30, 1, false, 1.0, mut point) == CAVE_CHECK_TRACK
+    assert cave_cart_tick(72, 30, CAVE_RIDER, false, 0.84, mut point) == -1
+}
+
+test "cave story gates and descending double preserve response timing" {
+    assert cave_chapter(CAVE_MINER, 2, 0, 2) == 0
+    assert cave_chapter(CAVE_MINER, 2, 0, 3) == 1
+    assert cave_chapter(CAVE_GREED, 1, 0, 8) == 0
+    let plan: Vec<f64> = Vec.filled(5, 0.0)
+    assert cave_shaft(CAVE_FALL, false, 34.0, CAVE_FLEE, mut plan) == 0
+    assert cave_shaft(CAVE_FALL, false, 35.0, CAVE_FLEE, mut plan) == 27
+    assert cave_shaft(CAVE_FALL, true, 0.0, CAVE_INVESTIGATE, mut plan) == 50
+    assert plan[0] == 6.0
+    let position: Vec<f64> = Vec.filled(1, 0.0)
+    assert cave_shaft_tick(26, plan[0], 26, CAVE_INVESTIGATE, mut position) == 3
+    assert position[0] == 0.0
+    assert cave_shaft_tick(50, plan[0], 26, CAVE_INVESTIGATE, mut position) == 0
+    assert position[0] == -6.0
+}
+
+test "cave crawler folds before diving and emits a cold impact in ice caves" {
+    let pose: Vec<f64> = Vec.filled(120, 0.0)
+    assert cave_legs(0, 0.0, 4.0, mut pose) == 0
+    let (left, _, _) = display_point(pose[0..10], 0.5, 0.5, 0.5)
+    let (right, _, _) = display_point(pose[20..30], 0.5, 0.5, 0.5)
+    assert left < 0.0 && right > 0.0
+    assert cave_legs(49, 0.0, 4.0, mut pose) == 1
+    let (folded, _, _) = display_point(pose[0..10], 0.5, 0.5, 0.5)
+    assert std.f64.abs(folded) < 0.25
+    assert cave_legs(51, 0.0, 4.0, mut pose) == -1
+    assert cave_crawl_tick(58, true, mut pose) == 8
+    assert pose[2] == 1.0
+    assert cave_crawl_tick(58, false, mut pose) == 4
+}

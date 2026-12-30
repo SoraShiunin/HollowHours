@@ -1,6 +1,7 @@
 package net.safirey.hollowhours;
 
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.bukkit.*;
 import org.bukkit.block.*;
@@ -12,6 +13,7 @@ import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 
 final class Hauntings {
+    private static final BlockFace[] SIGN_FACES={BlockFace.EAST,BlockFace.WEST,BlockFace.SOUTH,BlockFace.NORTH};
     private static int animationId=-10000;
     private Hauntings() {}
     static boolean start(Encounter e,boolean forced,Location context) {
@@ -23,16 +25,17 @@ final class Hauntings {
             case WINDOW -> window(e,forced);
             case UNINVITED_GUEST -> knocks(e,context);
             case MESSAGE -> sign(e,context,e.plugin.settings.sample(e.kind,"messages").split("[|]",4));
-            case EXTRA_FOOTSTEPS -> pursuit(e,h,forced);
+            case EXTRA_FOOTSTEPS -> pursuit(e,h,forced,pos->{});
             default -> false;
         };
     }
 
     private static boolean eerie(Encounter e,HollowHours.History h,boolean forced) {
-        if(!forced && System.currentTimeMillis()-h.since<1000*e.get("stationary-seconds")) return false;
-        Vector behind=Scene.flat(e.player.getLocation()).rotateAroundY(Math.random()*1.8-.9);
+        double[] sound=new double[2];
+        if(!Blood.echo_eerie(forced,System.currentTimeMillis()-h.since,e.get("stationary-seconds"),Math.random(),sound)) return false;
+        Vector behind=Scene.flat(e.player.getLocation()).rotateAroundY(sound[0]);
         Location at=e.player.getEyeLocation().subtract(behind.multiply(e.get("distance")));
-        e.sound(at,e.plugin.settings.sample(e.kind,"sounds"),.83f);
+        e.sound(at,e.plugin.settings.sample(e.kind,"sounds"),(float)sound[1]);
         return e.run(1,t->false);
     }
 
@@ -48,41 +51,72 @@ final class Hauntings {
     }
     private static boolean miner(Encounter e,HollowHours.History h,boolean forced) {
         Location eye=e.player.getEyeLocation();
-        boolean mining=h.mined!=null && h.mined.getWorld()==e.world && e.plugin.now()-h.digging<=60
-                && h.mined.distanceSquared(eye)<64;
-        if(!forced && !mining) return false;
-        Block wall=mining?closest(h.mined,2.1,Scene::stone):closest(eye,6,Scene::stone);
+        double distance=h.mined!=null && h.mined.getWorld()==e.world ? h.mined.distanceSquared(eye) : -1;
+        double[] plan=new double[3];
+        int source=Blood.echo_miner_plan(forced,h.sinceDig(e.plugin.now()),distance,plan);
+        if(source==0) return false;
+        Block wall=closest(source==1?h.mined:eye,plan[0],Scene::stone);
         if(wall==null) return false;
         Location point=Scene.center(wall);
         Vector direction=point.toVector().subtract(eye.toVector());
-        if(direction.lengthSquared()>.01) point.add(direction.normalize().multiply(2.4));
-        int[] last={0};
+        if(direction.lengthSquared()>.01) point.add(direction.normalize().multiply(plan[1]));
+        int[] state=new int[2];
         int echo=e.ticks("echo-seconds");
         return e.run(e.ticks("duration"),t->{
-            if(h.digging==e.plugin.now() || h.digging==e.plugin.now()-1) last[0]=t;
-            if(t%7==1) e.sound(point,t%28==22?"minecraft:block.stone.break":"minecraft:block.stone.hit",.78f);
-            return t-last[0]<echo;
+            boolean running=Blood.echo_miner_tick(t,h.sinceDig(e.plugin.now()),echo,state);
+            if(state[1]!=0) e.sound(point,state[1]==2?"minecraft:block.stone.break":"minecraft:block.stone.hit",(float)plan[2]);
+            return running;
         });
+    }
+
+    /** Reuse one small page even at the maximum configurable search radius. */
+    private static final class StoneFaces {
+        private final Location eye;
+        private final Vector direction;
+        private final Block[] blocks=new Block[64];
+        private final double[] page=new double[2*blocks.length];
+        private int count;
+        private double best=-2;
+        private Block chosen;
+        private BlockFace normal;
+
+        StoneFaces(Location eye) {
+            this.eye=eye;
+            direction=eye.getDirection();
+        }
+        void add(Block b) {
+            if(!Scene.stone(b)) return;
+            Vector to=Scene.center(b).toVector().subtract(eye.toVector());
+            page[2*count]=to.length();
+            page[2*count+1]=to.dot(direction);
+            blocks[count++]=b;
+            if(count==blocks.length) resolve();
+        }
+        void resolve() {
+            if(count==0) return;
+            int candidates=Blood.echo_rank(count,best,page);
+            count=0;
+            for(int i=0;i<candidates;i++) {
+                Block b=blocks[(int)page[2*i+1]];
+                Vector to=Scene.center(b).toVector().subtract(eye.toVector());
+                RayTraceResult hit=Scene.ray(eye,to,to.length()+.01);
+                if(hit==null || !b.equals(hit.getHitBlock()) || hit.getHitBlockFace()==null) continue;
+                best=page[2*i];
+                chosen=b;
+                normal=hit.getHitBlockFace();
+                break;
+            }
+        }
     }
 
     private static boolean cracks(Encounter e) {
         Location eye=e.player.getEyeLocation();
-        double radius=e.get("radius");
-        Block[] chosen={null};
-        double[] best={-2};
-        Scene.nearby(eye,radius,b->{
-            if(!Scene.stone(b)) return;
-            Vector to=Scene.center(b).toVector().subtract(eye.toVector());
-            double len=to.length();
-            if(len<.1) return;
-            to.normalize();
-            double score=to.dot(eye.getDirection())-.025*len;
-            if(score<.24 || score<=best[0]) return;
-            RayTraceResult hit=e.world.rayTraceBlocks(eye,to,len+.01,FluidCollisionMode.NEVER,true);
-            if(hit!=null && b.equals(hit.getHitBlock())) { chosen[0]=b;best[0]=score; }
-        });
-        if(chosen[0]==null) return false;
-        Block b=chosen[0];
+        StoneFaces faces=new StoneFaces(eye);
+        Scene.nearby(eye,e.get("radius"),faces::add);
+        faces.resolve();
+        Block b=faces.chosen;
+        if(b==null) return false;
+        BlockFace side=faces.normal;
         Material start=b.getType();
         Location pos=b.getLocation();
         e.watch(pos);
@@ -95,14 +129,23 @@ final class Hauntings {
             }
         });
         int length=e.ticks("duration");
+        BlockDisplay[] claw=new BlockDisplay[6];
+        double[] frame=new double[4+10*claw.length];
+        Location center=Scene.center(b);
         return e.run(length,t->{
-            if(b.getType()!=start) return false;
-            if(t==1 || t%Math.max(1,length/10)==0) {
-                for(Player p:e.world.getPlayers()) if(p.getLocation().distanceSquared(pos)<=32*32) {
-                    p.sendBlockDamage(pos,Math.min(.97f,(float)t/length+.04f),id);
+            if(!Blood.echo_crack_tick(t,length,b.getType()==start,side.getModX(),side.getModY(),side.getModZ(),frame)) return false;
+            if(frame[0]>0) {
+                for(Player p:e.world.getPlayers()) if(p.getLocation().distanceSquared(pos)<=frame[2]) {
+                    p.sendBlockDamage(pos,(float)frame[0],id);
                     viewers.add(p.getUniqueId());
                 }
-                e.sound(Scene.center(b),"minecraft:block.stone.hit",.7f+.4f*t/length);
+                e.sound(center,"minecraft:block.stone.hit",(float)frame[1]);
+            }
+            if(frame[3]>=0) for(int i=0;i<claw.length;i++) {
+                int k=4+10*i;
+                boolean create=claw[i]==null;
+                if(create) claw[i]=Displays.block(e,center,i%2==0?Material.POLISHED_BLACKSTONE:Material.BONE_BLOCK);
+                Displays.part(claw[i],frame,k,create?0:(int)frame[3]);
             }
             return true;
         });
@@ -113,15 +156,18 @@ final class Hauntings {
                 || m.name().endsWith("_STAINED_GLASS_PANE");
     }
     private static boolean window(Encounter e,boolean forced) {
-        if(!forced && !Scene.night(e.world)) return false;
-        RayTraceResult ray=e.player.rayTraceBlocks(e.get("radius"),FluidCollisionMode.NEVER);
+        double offset=Blood.echo_window(forced,Scene.night(e.world));
+        if(offset==0) return false;
+        Location eye=e.player.getEyeLocation();
+        RayTraceResult ray=Scene.ray(eye,eye.getDirection(),e.get("radius"));
         if(ray==null || ray.getHitBlock()==null || ray.getHitBlockFace()==null || !glass(ray.getHitBlock().getType()))
             throw new Encounter.Unavailable("The Window needs the player to look at clear or stained glass.");
         Block pane=ray.getHitBlock();
-        Block other=pane.getRelative(ray.getHitBlockFace().getOppositeFace());
-        Location face=Scene.center(other);
-        if(!Scene.loaded(face) || !other.getType().isAir()) return false;
-        Location base=face.clone().subtract(0,1.77,0);
+        Location face=Scene.center(pane).add(ray.getHitBlockFace().getOppositeFace().getDirection());
+        if(!Scene.loaded(face)) return false;
+        Block other=face.getBlock();
+        if(!Scene.open(other)) return false;
+        Location base=face.clone().subtract(0,offset,0);
         if(!Scene.loaded(base)) return false;
         base.setDirection(e.player.getEyeLocation().toVector().subtract(face.toVector()));
         e.spawn(base,ArmorStand.class,a->{
@@ -130,23 +176,25 @@ final class Hauntings {
         });
         e.watch(pane.getLocation());
         double min=e.get("vanish-distance");
-        return e.run(e.ticks("duration"),t->glass(pane.getType()) && other.getType().isAir()
-                && e.player.getEyeLocation().distanceSquared(face)>min*min);
+        return e.run(e.ticks("duration"),t->Blood.echo_window_visible(glass(pane.getType()),Scene.open(other),
+                e.player.getEyeLocation().distanceSquared(face),min));
     }
     private static boolean closedDoor(Block b) {
         return Tag.WOODEN_DOORS.isTagged(b.getType()) && b.getBlockData() instanceof Door d && !d.isOpen();
     }
     private static boolean knocks(Encounter e,Location context) {
-        Block door=context==null?closest(e.player.getLocation(),6,Hauntings::closedDoor):context.getBlock();
+        int delay=e.ticks("delay-seconds");
+        double[] sound=new double[3];
+        int length=Blood.echo_knock(0,delay,true,sound);
+        Block door=context==null?closest(e.player.getLocation(),sound[2],Hauntings::closedDoor):context.getBlock();
         if(door==null || !closedDoor(door)) throw new Encounter.Unavailable("No closed wooden door nearby.");
         Location point=Scene.center(door);
         e.watch(point);
-        int delay=e.ticks("delay-seconds");
-        return e.run(delay+16,t->{
-            if(!closedDoor(door)) return false;
-            if(t==delay || t==delay+6 || t==delay+13) {
-                e.sound(point,"minecraft:entity.zombie.attack_wooden_door",.88f);
-                e.sound(point,"minecraft:block.wood.hit",.55f);
+        return e.run(length,t->{
+            if(Blood.echo_knock(t,delay,closedDoor(door),sound)==0) return false;
+            if(sound[0]>0) {
+                e.sound(point,"minecraft:entity.zombie.attack_wooden_door",(float)sound[0]);
+                e.sound(point,"minecraft:block.wood.hit",(float)sound[1]);
             }
             return true;
         });
@@ -154,24 +202,26 @@ final class Hauntings {
 
     static boolean sign(Encounter e,Location context,String... parts) {
         Player p=e.player;
-        Block bed=context==null?closest(p.getLocation(),5,b->Tag.BEDS.isTagged(b.getType())):context.getBlock();
+        double[] plan=new double[4];
+        if(!Blood.echo_sign_search(parts.length,plan)) return false;
+        Block bed=context==null?closest(p.getLocation(),plan[0],b->Tag.BEDS.isTagged(b.getType())):context.getBlock();
         if(bed==null || !Tag.BEDS.isTagged(bed.getType())) throw new Encounter.Unavailable("The Message needs a bed nearby.");
         Location eye=p.getEyeLocation();
-        Block spot=closest(Scene.center(bed),2.7,b->b.getY()==bed.getY() && b.getType().isAir()
-                && b.getRelative(BlockFace.DOWN).getType().isSolid()
-                && p.getLocation().distanceSquared(Scene.center(b))>1.3
-                && Scene.sight(eye,Scene.center(b)));
+        Location player=p.getLocation();
+        Block spot=closest(Scene.center(bed),plan[1],b->b.getY()==bed.getY() && Scene.open(b)
+                && Scene.solid(b.getRelative(BlockFace.DOWN))
+                && player.distanceSquared(Scene.center(b))>plan[2] && Scene.sight(eye,Scene.center(b)));
         if(spot==null) return false;
         Sign sign=(Sign)Material.OAK_SIGN.createBlockData();
         Vector delta=eye.toVector().subtract(Scene.center(spot).toVector());
-        sign.setRotation(Math.abs(delta.getX())>Math.abs(delta.getZ())
-                ?(delta.getX()>0?BlockFace.EAST:BlockFace.WEST):(delta.getZ()>0?BlockFace.SOUTH:BlockFace.NORTH));
+        sign.setRotation(SIGN_FACES[Blood.echo_sign_face(delta.getX(),delta.getZ())]);
         if(!sign.isSupported(spot)) return false;
         Location at=spot.getLocation();
         e.watch(at);
+        e.watch(bed.getLocation());
 
         String[] lines={"","","",""};
-        System.arraycopy(parts,0,lines,(4-parts.length)/2,parts.length);
+        System.arraycopy(parts,0,lines,(int)plan[3],parts.length);
         e.cleanup.add(()->{
             if(p.isOnline() && p.getWorld()==e.world && Scene.loaded(at)) {
                 p.sendBlockChange(at,spot.getBlockData());
@@ -180,24 +230,26 @@ final class Hauntings {
         });
         p.sendBlockChange(at,sign);
         p.sendSignChange(at,lines,DyeColor.BLACK);
-        return e.run(e.ticks("duration"),t->spot.getType().isAir() && Tag.BEDS.isTagged(bed.getType()));
+        return e.run(e.ticks("duration"),t->Scene.open(spot) && Tag.BEDS.isTagged(bed.getType()));
     }
-    private static boolean pursuit(Encounter e,HollowHours.History h,boolean forced) {
-        if(!forced && e.plugin.now()-h.walking>6) return false;
+    static boolean pursuit(Encounter e,HollowHours.History h,boolean forced,Consumer<Location> onStep) {
         int length=e.ticks("duration");
-        Vector back=Scene.flat(e.player.getLocation()).multiply(-1);
-        int[] stop={-1};
+        double distance=e.get("distance");
+        double[] state=new double[3];
+        if(!Blood.echo_footstep(0,length,forced,h.sinceWalk(e.plugin.now()),distance,state)) return false;
+        Location start=e.player.getLocation();
+        Vector back=Scene.flat(start).multiply(-1);
         return e.run(length,t->{
-            if(t%4!=1) return true;
-            if(!forced && stop[0]<0 && e.plugin.now()-h.walking>6) stop[0]=t;
-            double left=Math.max(0,1-(double)(t+3)/length);
-            if(stop[0]>=0) left=Math.min(left,Math.max(0,1-(t-stop[0])/12.0));
-            Location pos=e.player.getLocation().add(back.clone().multiply(.7+e.get("distance")*left));
+            boolean running=Blood.echo_footstep(t,length,forced,h.sinceWalk(e.plugin.now()),distance,state);
+            if(state[1]==0) return running;
+            Location pos=e.player.getLocation().add(back.clone().multiply(state[1]));
+            pos.setYaw(start.getYaw());
             Location floor=pos.clone().subtract(0,.1,0);
             Sound sound=Scene.loaded(floor) && !floor.getBlock().getType().isAir()
                     ? floor.getBlock().getBlockData().getSoundGroup().getStepSound():Sound.BLOCK_STONE_STEP;
-            e.world.playSound(pos,sound,SoundCategory.AMBIENT,(float)e.get("volume"),t%8==1?1.18f:1.04f);
-            return left>0;
+            e.world.playSound(pos,sound,SoundCategory.AMBIENT,(float)e.get("volume"),(float)state[2]);
+            onStep.accept(pos);
+            return running;
         });
     }
 }

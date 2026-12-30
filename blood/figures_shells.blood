@@ -1,0 +1,306 @@
+namespace hollow
+
+// The Snow Widow draws two jointed lengths of fabric apart. Keep the wide
+// face of each panel toward the player even while its lower edge trails back.
+priv fn widow_panel(mut rows: [f64], v: Vision, row: u64, cloth: i32,
+                    ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64,
+                    width: f64, depth: f64) {
+    let run = bx-ax
+    let drop = ay-by
+    let drag = bz-az
+    let span = std.f64.sqrt(drop*drop+drag*drag)
+    fig_box(mut rows, v, row, cloth, (ax+bx)*0.5, (ay+by)*0.5, (az+bz)*0.5,
+            width, std.f64.sqrt(run*run+span*span)+0.018, depth,
+            0.0, std.f64.atan2(-drag, drop), std.f64.atan2(run, span))
+}
+
+// Solve two equal segments to touch the veil with the wrist. The bend pole
+// points away from the torso so the elbows open before the hands part.
+priv fn widow_arm(mut rows: [f64], v: Vision, row: u64, s: f64, y: f64, z: f64,
+                  wx: f64, wy: f64, wz: f64, grip: f64, reach: f64) {
+    let sx = s*0.273
+    let sy = y+1.876
+    let dx = wx-sx
+    let dy = wy-sy
+    let dz = wz-z
+    let r2 = dx*dx+dy*dy+dz*dz
+    let project = (s*dx-0.86*dy)/r2
+    let px = s-dx*project
+    let py = -0.86-dy*project
+    let pz = -dz*project
+    let bend = std.f64.sqrt(std.num.max(0.0, 0.48*0.48-0.25*r2)/(px*px+py*py+pz*pz))
+    let ex = sx+dx*0.5+px*bend
+    let ey = sy+dy*0.5+py*bend
+    let ez = z+dz*0.5+pz*bend
+    fig_bone(mut rows, v, row, 9, sx, sy, z, ex, ey, ez, 0.145, 0.16)
+    fig_bone(mut rows, v, row+1, 32, ex, ey, ez, wx, wy, wz, 0.117, 0.11)
+    for i in 0..3 {
+        let digit = i.to_f64()-1.0
+        let length = if i == 1 { 0.356 } else { 0.258 }
+        let angle = 0.23 + 2.22*grip - 0.95*reach + digit*(0.14+0.15*reach)
+        let (forward, down) = std.f64.sin_cos(angle)
+        fig_bone(mut rows, v, row+2+i, if i == 1 { 31 } else { 33 },
+                 wx+s*digit*0.038, wy, wz,
+                 wx+s*digit*(0.075+0.069*reach), wy-length*down, wz+length*forward, 0.035, 0.042)
+    }
+}
+
+// Shatter the actual displayed pieces about their own centres. A scale
+// change at the Minecraft corner pivot alone would pull the face sideways.
+priv fn widow_shatter(mut rows: [f64], v: Vision, t: f64) {
+    let scale = 1.0-0.975*t
+    for i in 0..28 {
+        let k = 11*i+1
+        let (x, y, z) = display_point(rows[k..k+10], 0.5, 0.5, 0.5)
+        let dx = ((i*11)%13).to_f64()/12.0-0.5
+        let dz = ((i*5)%9).to_f64()/8.0-0.5
+        rows[k+3] = x + (rows[k+3]-x)*scale + (dx*v.fz+dz*v.fx)*0.48*t
+        rows[k+4] = y + (rows[k+4]-y)*scale - (0.18+0.12*dx)*t*t
+        rows[k+5] = z + (rows[k+5]-z)*scale + (dz*v.fz-dx*v.fx)*0.48*t
+        for axis in 0..3 { rows[k+axis] *= scale }
+    }
+}
+
+priv fn fig_snow_widow(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f64]) -> i32 {
+    let t = v.tick
+    if t >= 112 { return 0 }
+    if state[0] == 0.0 && t >= 37 && (v.aim > 0.963 || t >= 48) {
+        state[0] = std.num.min(t, 48).to_f64()
+    }
+    let draw = if state[0] > 0.0 { state[0].to_i32() } else { 48 }
+    let scream = fig_ease(t, draw+12, 12)
+    let reach = fig_ease(t, 81, 13)
+    let grip = fig_ease(t, 15, 20)
+    let blink = fig_ease(t, 70, 2)-fig_ease(t, 73, 2)
+    let stutter = fig_ease(t, 77, 3)-fig_ease(t, 82, 5)
+    let wave = std.f64.sin(0.122*t.to_f64())
+    let y = 0.075+0.025*wave
+    let z = 1.65*fig_ease(t, 3, 35)+1.85*fig_ease(t, 81, 13)
+    let train = 0.13+0.055*wave+0.23*(reach-fig_ease(t, 91, 10))
+    let crown = y+2.566+0.10*scream
+    let chin = y+2.215-0.455*scream
+    let eye = crown-0.164
+    let iris = v.face*0.086+v.sign*stutter*0.052
+    fig_root(mut cue, 0.0, z)
+    if (t >= 70 && t < 76) || t >= 81 { cue[10] = 1.0 }
+
+    // Continuous drifting train, cinched waist and blue mantle.
+    fig_box(mut rows, v, 0, 33, 0.0, y+0.54, z-0.48*train, 0.558, 0.89, 0.48, 0.0, train, 0.0)
+    fig_box(mut rows, v, 1, 35, 0.0, y+1.091, z, 0.452, 0.32, 0.39, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 2, 9, 0.0, y+1.547, z, 0.414, 0.68, 0.366, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 3, 31, 0.0, y+1.883, z, 0.655, 0.145, 0.39, 0.0, 0.0, 0.0)
+    // The top of the eye socket stays on the raised crown. The bottom of
+    // the same black opening follows the falling jaw past the collar.
+    fig_box(mut rows, v, 4, 32, 0.0, (crown+y+1.914)*0.5, z, 0.517, crown-y-1.89, 0.435, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 5, 0, 0.0, (crown-0.08+chin)*0.5, z+0.231,
+            0.392, crown-0.08-chin, 0.049, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 6, 28, iris, eye, z+0.266, 0.057, 0.122-0.113*blink, 0.027, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 7, 8, 0.0, chin, z+0.24, 0.405, 0.067, 0.092, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 8, 33, 0.0, crown, z+0.071, 0.591, 0.122, 0.609, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 9, 31, 0.0, chin+0.053+0.061*scream, z+0.273,
+            0.045, 0.106+0.122*scream, 0.024, 0.0, 0.0, 0.0)
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let row = 10+9*i
+        let delay: i32 = if s == v.sign { 0 } else { 4 }
+        let spread = fig_ease(t, draw+delay, 17)
+        let fold = fig_ease(t, draw+delay+5, 20)
+        let edge = s*(0.147+0.426*spread)
+        let edge_y = y+1.968+0.11*spread
+        let edge_z = z+0.345+s*0.004
+        let wx = edge - s*0.074*grip + s*0.026*reach
+        let wy = y+1.425+0.545*grip+0.109*spread-0.31*reach
+        let wz = edge_z+0.062+0.425*reach
+        widow_arm(mut rows, v, row, s, y, z, wx, wy, wz, grip, reach)
+        widow_panel(mut rows, v, row+5, 33, s*0.146, crown, edge_z,
+                    edge, edge_y, edge_z, 0.296, 0.043)
+        widow_panel(mut rows, v, row+6, 9, edge, edge_y, edge_z,
+                    s*(0.151+0.6*fold), y+1.433+0.132*fold, edge_z-0.20*fold-0.029*wave,
+                    0.29, 0.037)
+        fig_box(mut rows, v, row+7, 8, s*0.143, eye-0.072, z+0.269, 0.041,
+                0.095+0.13*scream, 0.031, 0.0, 0.0, -s*0.17)
+        widow_panel(mut rows, v, row+8, 32, s*0.162, y+1.302, z-0.031,
+                    s*(0.378+0.036*wave), y+0.143, z-0.16-1.19*train, 0.19, 0.34)
+    }
+
+    if t == 0 { fig_sound(mut cue, 18, 0.59, 0.94) }
+    if t == 25 { fig_sound(mut cue, 16, 0.66, 0.74) }
+    if t == draw { fig_sound(mut cue, 18, 1.24, 0.9) }
+    if t == draw+12 { fig_sound(mut cue, 36, 0.74, 0.83) }
+    if t == 81 { fig_sound(mut cue, 43, 0.69, 0.9) }
+    if t%6 == 0 && t < 100 { fig_fx(mut cue, 5, 0.0, y+0.21, z-0.25, 4) }
+    if t == 103 { fig_sound(mut cue, 17, 0.65, 1.0) }
+    if t >= 103 {
+        if t == 103 || t == 107 { fig_fx(mut cue, 5, 0.0, 1.86, z, 14) }
+        widow_shatter(mut rows, v, fig_ease(t, 103, 8))
+    }
+    28
+}
+
+// The discarded half-shell stays in its own coordinate system. The first
+// crack runs from temple to ankle, then each empty sleeve hits the floor.
+priv fn moult_husk(mut rows: [f64], v: Vision, row: u64, s: f64, delay: i32) {
+    let t = v.tick-delay
+    let shake = v.sign * 0.021*std.f64.sin(0.81*t.to_f64())*(1.0-fig_ease(t, 19, 9))
+    let split = fig_ease(t, 13, 17)
+    let peel = fig_ease(t, 6, 14)
+    let fall = fig_ease(t, 48, 18)
+    let arm = fig_ease(t, 43, 16)
+    let skull = fig_ease(t, 51, 15)
+    let rock = fig_ease(t, 66, 4)-fig_ease(t, 70, 5)
+    let hinging = 0.468*fig_ease(t, 19, 14)+0.4*fall
+    let (a,b) = std.f64.sin_cos(hinging)
+    let half = 0.587-0.296*fall
+    fig_box(mut rows, v, row, 1, s*(0.166+half*a), 0.006+half*b+0.143*a, 0.0,
+            0.286, 2.0*half, 0.68, 0.0, 0.0, -s*hinging)
+    fig_box(mut rows, v, row+1, 2, s*(0.18+0.45*split), 1.574-1.073*fall, -0.38*fall,
+            0.363, 0.921-0.361*fall, 0.713, 0.0, -1.26*fall, -s*0.102*split*(1.0-fall))
+    fig_box(mut rows, v, row+2, 4, s*(0.142+0.486*peel+0.063*skull)+shake,
+            2.245-1.85*skull+0.059*rock, -0.682*skull,
+            0.289, 0.518, 0.563, s*0.17*peel, -1.19*skull, -s*0.11*peel)
+    fig_box(mut rows, v, row+3, 1, s*(0.424+0.428*split+0.043*arm),
+            1.433-1.231*arm, 0.028-0.26*arm,
+            0.195, 1.183-0.218*arm, 0.348, 0.0, -1.57*arm, -s*0.15*split)
+}
+
+// The raised knee always points forward. The lower shin ends at the ground
+// on the weight-bearing side, with the other foot lifting over the husk.
+priv fn moult_leg(mut rows: [f64], v: Vision, row: u64, s: f64,
+                  hip: f64, z: f64, gait: f64, lift: f64) {
+    let x = s*0.102
+    let advance = -s*0.33*gait
+    let sole = std.num.max(0.0, -s*lift)*0.205
+    let foot_y = sole
+    let knee_z = z
+    let knee_y = 0.0
+    for _ in 0..3 {
+        let drop = hip-foot_y
+        let ratio = std.f64.sqrt(std.num.max(0.0, 0.58*0.58/(drop*drop+advance*advance)-0.25))
+        let top = 0.5*drop+advance*ratio
+        let offset = drop*ratio-0.5*advance
+        foot_y = sole+0.046*offset.abs()/std.f64.sqrt(top*top+offset*offset)
+        knee_y = foot_y+top
+        knee_z = z+advance+offset
+    }
+    fig_bone(mut rows, v, row, 6, x, hip, z, x, knee_y, knee_z, 0.102, 0.119)
+    fig_bone(mut rows, v, row+1, 8, x, knee_y, knee_z, x, foot_y, z+advance, 0.076, 0.092)
+}
+
+priv fn fig_the_moult(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f64]) -> i32 {
+    let t = v.tick
+    // First it steps out of the skin, walks four paces and waits. The final
+    // stride comes from the opposite shoulder to the one that broke free.
+    let emergence = fig_ease(t, 34, 14)
+    let walk = fig_ramp(t, 53, 36)
+    let rush = fig_ease(t, 96, 7)
+    let z = 0.66*emergence + 2.64*walk + 0.66*rush
+    let strain = fig_ease(t, 8, 15)-fig_ease(t, 33, 12)
+    let rise = fig_ease(t, 39, 18)
+    let grip = fig_ease(t, 92, 10)
+    let shiver = std.f64.sin(t.to_f64()*0.72)*strain
+    let recoil = fig_ease(t, 102, 4)-fig_ease(t, 106, 6)
+    let (gait, raw_lift) = fig_stride(z, 0.66)
+    let pulse = 4.0*emergence*(1.0-emergence)+4.0*rush*(1.0-rush)
+    let lift = raw_lift*(pulse + std.f64.clamp(std.num.min(walk, 1.0-walk)*8.0, 0.0, 1.0))
+    let hip = 1.083 + 0.074*rise - 0.115*strain - 0.046*gait.abs() - 0.056*grip
+    let sx = 0.089*shiver-0.036*lift
+    let sy = hip+0.61+0.107*rise-0.121*grip
+    let sz = z+0.026+0.111*strain+0.185*grip
+    let snap = fig_ease(t, 26, 4)-fig_ease(t, 36, 7)
+    if state[0] == 0.0 && t >= 71 && (v.sneak || t >= 85) { state[0] = std.num.min(t, 85).to_f64() }
+    let notice = if state[0] > 0.0 { state[0].to_i32() } else { 85 }
+    let strobe = fig_ease(t, notice, 2)-fig_ease(t, notice+3, 3)
+    let yaw = v.sign*(0.72*snap-0.41*strobe)+v.face*0.63
+    let (turn, front) = std.f64.sin_cos(yaw)
+    let hx = sx + v.sign*0.08*snap
+    let hy = sy + 0.393 + 0.174*rise - 0.123*strain - 0.11*grip + 0.08*recoil
+    let hz = sz + 0.078 + 0.144*snap + 0.211*grip
+    // Pivot the chin about the back edge of the skull, including while its
+    // yaw follows a passing player. The back edge remains in the cheek.
+    let gape = 0.105 + 0.43*snap + 0.93*grip
+    let (jaw_drop, jaw_front) = std.f64.sin_cos(gape)
+    let jaw_z = 0.148*jaw_front-0.078
+    fig_root(mut cue, 0.0, z)
+    if (t >= 12 && t <= 47) || t >= notice { cue[10] = 1.0 }
+
+    // Exposed spine, widely spaced ribs and a skull with two inset embers.
+    fig_box(mut rows, v, 0, 8, 0.0, hip, z, 0.302, 0.116, 0.177, 0.0, 0.0, 0.0)
+    fig_bone(mut rows, v, 1, 6, 0.0, hip, z, sx, sy, sz, 0.096, 0.112)
+    fig_box(mut rows, v, 2, 6, sx, sy, sz, 0.505, 0.098, 0.165, 0.0, 0.0, shiver*0.19)
+    fig_box(mut rows, v, 3, 8, sx*0.69, sy*0.69+hip*0.31, sz*0.69+z*0.31,
+            0.369, 0.059, 0.189, 0.0, 0.0, shiver*0.12)
+    fig_bone(mut rows, v, 4, 6, sx, sy, sz, hx, hy, hz, 0.097, 0.107)
+    fig_box(mut rows, v, 5, 6, hx, hy, hz, 0.37, 0.347, 0.301, yaw, 0.0, 0.0)
+    fig_box(mut rows, v, 6, 0, hx+0.147*turn, hy+0.014, hz+0.147*front,
+            0.343, 0.142, 0.048, yaw, 0.0, 0.0)
+    fig_box(mut rows, v, 9, 8, hx+jaw_z*turn, hy-0.165-0.148*jaw_drop, hz+jaw_z*front,
+            0.268, 0.083, 0.296, yaw, gape, 0.0)
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let delay: i32 = if s == v.sign { 0 } else { 6 }
+        let pry = fig_ease(t, 15+delay, 17)-fig_ease(t, 38+delay, 12)
+        let hook = if s != v.sign { grip } else { grip*0.23 }
+        let row = 10+5*i
+        moult_husk(mut rows, v, 20+4*i, s, delay)
+        moult_leg(mut rows, v, row, s, hip, z, gait, lift)
+        fig_box(mut rows, v, 7+i, 27, hx+0.175*turn+s*0.087*front,
+                hy+0.015+s*0.017, hz+0.175*front-s*0.087*turn,
+                0.038, 0.079, 0.021, yaw, 0.0, 0.0)
+        // The two hands part the shell in sequence, then one reaches first.
+        let ax = sx+s*0.223
+        let ay = sy+s*shiver*0.043
+        let u = 0.047+0.193*pry+0.097*rise
+        let p = -0.085+0.243*pry+0.252*hook+0.152*s*gait
+        let ex = ax+s*u
+        let ey = ay-std.f64.sqrt(0.52*0.52-u*u-p*p)
+        let ez = sz+p
+        let w = 0.024+0.075*pry-0.204*hook
+        let q = 0.118+0.313*pry+0.298*hook+0.107*s*gait
+        let wx = ex+s*w
+        let wy = ey-std.f64.sqrt(0.57*0.57-w*w-q*q)
+        let wz = ez+q
+        fig_bone(mut rows, v, row+2, 8, ax, ay, sz, ex, ey, ez, 0.089, 0.103)
+        fig_bone(mut rows, v, row+3, 6, ex, ey, ez, wx, wy, wz, 0.065, 0.087)
+        fig_bone(mut rows, v, row+4, 8, wx, wy, wz,
+                 wx-s*(0.032+0.115*pry+0.045*hook), wy-0.21, wz+0.072, 0.054, 0.05)
+    }
+
+    if t == 0 || t == 12 { fig_sound(mut cue, 21, if t == 0 { 0.65 } else { 0.86 }, 0.85) }
+    if t == 26 { fig_sound(mut cue, 20, 0.61, 0.86) }
+    if t == 36 { fig_sound(mut cue, 31, 0.67, 0.79) }
+    if t == 44 || t == 58 || t == 67 || t == 76 || t == 85 { fig_sound(mut cue, 19, 0.71, 0.74) }
+    if t == 64 { fig_sound(mut cue, 28, 0.55, 0.85) }
+    if t == 66 || t == 72 { fig_fx(mut cue, 3, if t == 66 { v.sign*0.62 } else { -v.sign*0.62 }, 0.47, -0.22, 6) }
+    if t == notice && t != 85 && t != 76 { fig_sound(mut cue, 9, 0.62, 0.73) }
+    if t == 96 { fig_sound(mut cue, 35, 1.15, 0.9) }
+    if t == 103 { fig_sound(mut cue, 20, 0.52, 0.94) }
+    if t == 115 { fig_fx(mut cue, 3, 0.0, 1.38, z, 8) }
+    if t >= 116 { return 0 }
+    28
+}
+
+test "figure shells part the veil and leave the empty skin behind" {
+    let state: [f64; 16] = [0.0; 16]
+    let cue: [f64; 12] = [0.0; 12]
+    let rows: [f64; 308] = [0.0; 308]
+    assert fig_snow_widow(fig_sample(0), mut state, mut cue, mut rows) == 28
+    let before = rows[5*11+2]
+    assert fig_snow_widow(fig_sample(37), mut state, mut cue, mut rows) == 28
+    assert state[0] == 37.0
+    assert fig_snow_widow(fig_sample(74), mut state, mut cue, mut rows) == 28
+    assert rows[5*11+2] > before+0.5
+    let (a, _, _) = display_point(rows[166..176], 0.5, 0.5, 0.5)
+    let (b, _, _) = display_point(rows[265..275], 0.5, 0.5, 0.5)
+    assert b-a > 0.65
+    assert fig_snow_widow(fig_sample(111), mut state, mut cue, mut rows) == 28
+    assert rows[5*11+2] < 0.03
+    assert fig_snow_widow(fig_sample(112), mut state, mut cue, mut rows) == 0
+    state[0] = 0.0
+    assert fig_the_moult(fig_sample(0), mut state, mut cue, mut rows) == 28
+    let (_, high, _) = display_point(rows[243..253], 0.5, 0.5, 0.5)
+    assert fig_the_moult(fig_sample(105), mut state, mut cue, mut rows) == 28
+    let (_, low, shell) = display_point(rows[243..253], 0.5, 0.5, 0.5)
+    let (_, _, spine) = display_point(rows[12..22], 0.5, 0.5, 0.5)
+    assert high-low > 1.7 && spine-shell > 4.0
+    assert fig_the_moult(fig_sample(116), mut state, mut cue, mut rows) == 0
+}

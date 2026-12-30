@@ -1,0 +1,336 @@
+namespace hollow
+
+// Stable bridge IDs in the order of the Story, Scare and Trigger enums.
+// Only names are persisted. Stage numbers start at 1, with 0 for idle/resting.
+priv const ARC_MINER: i32 = 0
+priv const ARC_REPLACEMENT: i32 = 1
+priv const ARC_CHILD: i32 = 2
+priv const ARC_CROW: i32 = 3
+priv const ARC_GUARDIAN: i32 = 4
+priv const ARC_END: i32 = 5
+priv const ARC_PASSENGER: i32 = 6
+priv const ARC_DESCENT: i32 = 7
+priv const ARC_GREED: i32 = 8
+priv const ARC_FOREST: i32 = 9
+priv const ARC_GIFT: i32 = 10
+priv const ARC_COUNT: u64 = 11
+
+priv const CH_FOX: i32 = 2
+priv const CH_PICKAXE: i32 = 3
+priv const CH_CRACKS: i32 = 4
+priv const CH_TORCH: i32 = 5
+priv const CH_ATTACK: i32 = 6
+priv const CH_HERD: i32 = 7
+priv const CH_CROW: i32 = 8
+priv const CH_PASSENGER: i32 = 9
+priv const CH_WINDOW: i32 = 11
+priv const CH_GUEST: i32 = 12
+priv const CH_WOLF: i32 = 13
+priv const CH_MESSAGE: i32 = 14
+priv const CH_STEPS: i32 = 15
+priv const CH_BED: i32 = 16
+priv const CH_CHEST: i32 = 17
+priv const CH_PIT: i32 = 18
+priv const CH_CART: i32 = 19
+priv const CH_ORE: i32 = 20
+priv const CH_CRAWLER: i32 = 21
+priv const CH_BIRCH: i32 = 22
+priv const CH_CAMP: i32 = 23
+priv const CH_CHILD: i32 = 24
+priv const CH_GOLEM: i32 = 25
+priv const CH_CAT: i32 = 26
+priv const CH_SOULS: i32 = 27
+priv const CH_END: i32 = 28
+
+priv const ARC_PERIODIC: i32 = 0
+priv const ARC_WAKE: i32 = 1
+priv const ARC_DOOR: i32 = 2
+priv const ARC_ORE: i32 = 3
+priv const ARC_BOARD: i32 = 4
+priv const ARC_RETURN: i32 = 5
+priv const ARC_STONE: i32 = 6
+
+priv fn arc_count(arc: i32) -> i32 {
+    if arc < 0 || arc >= ARC_COUNT.to_i32() { return 0 }
+    if arc == ARC_GIFT { 5 } else { 6 }
+}
+
+priv fn arc_scenes(arc: i32) -> [i32; 6] {
+    match arc {
+        ARC_MINER => [CH_PICKAXE, CH_CRACKS, CH_PICKAXE, CH_TORCH, CH_ATTACK, CH_PICKAXE],
+        ARC_REPLACEMENT => [CH_WOLF, CH_BED, CH_MESSAGE, CH_WINDOW, CH_BED, CH_MESSAGE],
+        ARC_CHILD => [CH_CHILD, CH_CAMP, CH_CAMP, CH_MESSAGE, CH_CHILD, CH_CHILD],
+        ARC_CROW => [CH_CROW, CH_CROW, CH_STEPS, CH_WINDOW, CH_GUEST, CH_CROW],
+        ARC_GUARDIAN => [CH_HERD, CH_GOLEM, CH_GOLEM, CH_MESSAGE, CH_GOLEM, CH_GOLEM],
+        ARC_END => [CH_END, CH_END, CH_END, CH_MESSAGE, CH_END, CH_END],
+        ARC_PASSENGER => [CH_PASSENGER, CH_STEPS, CH_CHEST, CH_CHEST, CH_BED, CH_PASSENGER],
+        ARC_DESCENT => [CH_PIT, CH_CART, CH_CRAWLER, CH_TORCH, CH_CART, CH_PIT],
+        ARC_GREED => [CH_ORE, CH_PICKAXE, CH_ORE, CH_SOULS, CH_MESSAGE, CH_PICKAXE],
+        ARC_FOREST => [CH_FOX, CH_HERD, CH_BIRCH, CH_CAMP, CH_BIRCH, CH_BIRCH],
+        ARC_GIFT => [CH_CAT, CH_CAT, CH_CAT, CH_CAT, CH_CAT, -1],
+        _ => [-1, -1, -1, -1, -1, -1]
+    }
+}
+
+@export("story_count")
+pub fn story_count(arc: i32) -> i32 {
+    arc_count(arc)
+}
+
+@export("story_kind")
+pub fn story_kind(arc: i32, stage: i32) -> i32 {
+    if stage < 1 || stage > arc_count(arc) { return -1 }
+    arc_scenes(arc)[(stage - 1).to_u64()]
+}
+
+// Compile configuration once. Named commands can still run a disabled stage.
+@export("story_mask")
+pub fn story_mask(arc: i32, stages: i32, scares: i64) -> i32 {
+    let scenes = arc_scenes(arc)
+    let mask: i32 = 0
+    for i in 0..arc_count(arc).to_u64() {
+        if (scares & scare_bit(scenes[i])) != 0 { mask = mask | (1 << i.to_i32()) }
+    }
+    mask & stages
+}
+
+priv fn arc_next(mask: i32, first: i32) -> i32 {
+    let stage = std.num.max(1, first)
+    while stage <= 6 {
+        if (mask & (1 << (stage - 1))) != 0 { return stage }
+        stage += 1
+    }
+    0
+}
+
+@export("story_next")
+pub fn story_next(mask: i32, first: i32) -> i32 {
+    arc_next(mask, first)
+}
+
+priv fn arc_ready(due: i64, world_due: i64, same_world: bool, now: i64, ticks: i64) -> bool {
+    due <= now && (world_due == 0 || (same_world && ticks >= world_due))
+}
+
+@export("story_ready")
+pub fn story_ready(due: i64, world_due: i64, same_world: bool, now: i64, ticks: i64) -> bool {
+    arc_ready(due, world_due, same_world, now, ticks)
+}
+
+priv fn arc_trigger(arc: i32, stage: i32, event: i32) -> bool {
+    if stage < 1 || stage > arc_count(arc) { return false }
+    let scene = arc_scenes(arc)[(stage - 1).to_u64()]
+    if scene == CH_MESSAGE || (stage == 6 && (arc == ARC_CROW || arc == ARC_CHILD))
+            || (arc == ARC_GIFT && stage == 5) { return event == ARC_WAKE }
+    if scene == CH_GUEST { return event == ARC_DOOR }
+    if event == ARC_BOARD { return arc == ARC_PASSENGER && (stage == 1 || stage == 6) }
+    if event == ARC_RETURN { return arc == ARC_END && stage == 2 }
+    if event == ARC_STONE { return arc == ARC_MINER && stage <= 2 }
+    if event == ARC_ORE { return arc == ARC_GREED }
+    event == ARC_PERIODIC && !(arc == ARC_GREED && stage == 1)
+}
+
+// One row per arc in ordinal order: saved next, playable mask, due (ms),
+// world due (ticks), same world, random priority. Zero mask disables an arc.
+// Emit (arc, stage) pairs. The adapter tries them until a placement succeeds.
+priv const ARC_STRIDE: u64 = 6
+priv const ARC_NORMAL_WORLD: i32 = 1
+priv const ARC_END_RETURN: i32 = 2
+priv const ARC_SAME_BIOME: i32 = 4
+
+@export("story_plan")
+pub fn story_plan(frame: [i64], event: i32, now: i64, ticks: i64, facts: i32,
+        diamonds: i32, goal: i32, limit: i32,
+        chance: f64, roll: f64, mut out: [i32]) -> i32 {
+    if frame.len() < ARC_COUNT * ARC_STRIDE || out.len() < ARC_COUNT * 2 { return -1 }
+    let count: u64 = 0
+    let occupied: i32 = 0
+    // Ongoing stories always have priority. Count pending ones even when
+    // they are waiting for a deadline, biome change or action.
+    for pass in 0..2 {
+        let fresh = pass == 1
+        if fresh && (occupied >= limit || roll >= chance) { break }
+        let start = count
+        for i in 0..ARC_COUNT {
+            let row = i * ARC_STRIDE
+            let saved = frame[row]
+            let mask = frame[row + 1]
+            if mask < 1 || mask > 63 || saved < 0 || saved > 6 || (saved == 0) != fresh { continue }
+            let arc = i.to_i32()
+            let stage = arc_next(mask.to_i32(), saved.to_i32())
+            if stage == 0 || stage > arc_count(arc) { continue }
+            if !fresh { occupied += 1 }
+            if !arc_ready(frame[row + 2], frame[row + 3], frame[row + 4] != 0, now, ticks)
+                    || !arc_trigger(arc, stage, event) { continue }
+            if arc == ARC_GIFT && (facts & ARC_NORMAL_WORLD) == 0 { continue }
+            if arc == ARC_GREED && diamonds < goal { continue }
+            if arc == ARC_END && stage == 2 && !fresh && (facts & ARC_END_RETURN) == 0 { continue }
+            if arc == ARC_CROW && stage == 2 && (facts & ARC_SAME_BIOME) != 0 { continue }
+            // Stable insertion within this pass. A fresh story cannot
+            // displace an ongoing one, even with a better random priority.
+            let pos = count
+            while pos > start {
+                let prev = out[2 * pos - 2]
+                if frame[prev.to_u64() * ARC_STRIDE + 5] <= frame[row + 5] { break }
+                out[2 * pos] = prev
+                out[2 * pos + 1] = out[2 * pos - 1]
+                pos -= 1
+            }
+            out[2 * pos] = arc
+            out[2 * pos + 1] = stage
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+// -1 conflict, 0 preview, 1 save on successful setup, 2 save on delivery.
+@export("story_launch")
+pub fn story_launch(arc: i32, stage: i32, playing: i32, scares: i64, save: bool) -> i32 {
+    if stage < 1 || stage > arc_count(arc) { return -1 }
+    let kind = arc_scenes(arc)[(stage - 1).to_u64()]
+    if (playing & (1 << arc)) != 0 || (scares & scare_bit(kind)) != 0 { return -1 }
+    if !save { return 0 }
+    if arc == ARC_GIFT && stage <= 3 { 2 } else { 1 }
+}
+
+priv fn arc_deadline(now: i64, wait: i64) -> i64 {
+    if now > std.i64.MAX - wait { std.i64.MAX } else { now + wait }
+}
+
+// In/out state: next, completions, diamonds, returned, due, world due.
+// Timings: min/max delay and completion rest in minutes, then Gift's early,
+// late and rest waits in Minecraft days. Flags select origin and response writes.
+@export("story_commit")
+pub fn story_commit(arc: i32, stage: i32, mask: i32, now: i64, ticks: i64,
+        timing: [f64], roll: f64, mut state: [i64]) -> i32 {
+    if stage < 1 || stage > arc_count(arc) || state.len() < 6 || timing.len() < 6 { return -1 }
+    let next = arc_next(mask, stage + 1)
+    let finished = next == 0
+    let flags: i32 = 0
+    if state[0] == 0 {
+        flags = flags | 1
+        state[3] = 0
+    }
+    state[0] = next.to_i64()
+    state[5] = 0
+    if arc == ARC_GIFT {
+        flags = flags | 2
+        let days = if finished { timing[5] } else if stage <= 2 { timing[3] } else { timing[4] }
+        state[5] = arc_deadline(ticks, (days * 24000.0 + 0.5).to_i64())
+    }
+    if finished {
+        state[1] = std.num.min(2147483647, state[1] + 1)
+        state[2] = 0
+        state[3] = 0
+        state[4] = arc_deadline(now, (timing[2] * 60000.0 + 0.5).to_i64())
+    } else {
+        flags = flags | 4
+        let lo = (timing[0] * 60000.0 + 0.5).to_i64()
+        let hi = (timing[1] * 60000.0 + 0.5).to_i64()
+        let wait = lo + (roll * (hi - lo + 1).to_f64()).to_i64()
+        state[4] = arc_deadline(now, std.num.min(wait, hi))
+    }
+    flags
+}
+
+@export("story_reaction")
+pub fn story_reaction(previous: i32, moved_sq: f64, distance: f64, original: f64, inspecting: bool) -> i32 {
+    if previous == 2 || (moved_sq >= 36.0 && distance > original + 2.0) { return 2 }
+    if inspecting || distance + 1.4 < original { return 1 }
+    previous
+}
+
+@export("story_approach")
+pub fn story_approach(enabled: bool, completions: i32, next: i32) -> f64 {
+    if !enabled { return 0.0 }
+    std.num.min(6.0, completions.to_f64() * 2.0 + if next > 1 { 2.0 } else { 0.0 })
+}
+
+@export("story_diamonds")
+pub fn story_diamonds(enabled: bool, mode: i32, next: i32, ready: bool, count: i32) -> i32 {
+    // Vanilla game mode IDs 0 (survival) and 2 (adventure) count mined ore.
+    if !enabled || (mode != 0 && mode != 2) || (next == 0 && !ready) || count >= 1000000 { return count }
+    count + 1
+}
+
+@export("story_returned")
+pub fn story_returned(next: i32, returned: bool) -> bool {
+    next == 2 || returned
+}
+
+// Preserve the 1.2.1 per-player SplittableRandom sequence for jittered ore goals.
+// The bound is odd and greater than one whenever jitter is active.
+@overflow(wrap)
+priv fn arc_jitter(player: i64, completions: i32, stage: i32, spread: i32) -> i32 {
+    let seed = player.to_u64() ^ (completions.to_u64() << 32) ^ stage.to_u64()
+    let bound = 2 * spread.to_u64() + 1
+    loop {
+        seed += 0x9e3779b97f4a7c15
+        let z = (seed ^ (seed >> 33)) * 0x62a9d9ed799705f5
+        let value = ((z ^ (z >> 28)) * 0xcb24d0a5c88c35b3) >> 33
+        let offset = value % bound
+        if value + bound - 1 - offset < 2147483648 { return offset.to_i32() - spread }
+    }
+}
+
+@export("story_goal")
+pub fn story_goal(player: i64, completions: i32, stage: i32, base: i32, percent: f64) -> i32 {
+    let spread = (base.to_f64() * percent / 100.0).to_i32()
+    if spread <= 0 { return base }
+    std.num.min(1000000, base + arc_jitter(player, completions, stage, spread))
+}
+
+test "story catalog, triggers and independent scheduling" {
+    let total: i32 = 0
+    for i in 0..ARC_COUNT {
+        let arc = i.to_i32()
+        total += arc_count(arc)
+        assert story_mask(arc, 63, all_scares()) == if arc == ARC_GIFT { 31 } else { 63 }
+    }
+    assert total == 65
+    assert arc_trigger(ARC_GREED, 1, ARC_ORE)
+    assert !arc_trigger(ARC_GREED, 1, ARC_PERIODIC)
+    assert !arc_trigger(ARC_GREED, 5, ARC_ORE)
+    assert arc_trigger(ARC_GREED, 5, ARC_WAKE)
+    assert arc_trigger(ARC_CROW, 5, ARC_DOOR)
+    assert arc_trigger(ARC_MINER, 2, ARC_STONE)
+    assert arc_trigger(ARC_PASSENGER, 6, ARC_BOARD)
+    assert arc_trigger(ARC_END, 2, ARC_RETURN)
+    let frame: [i64; 66] = [0; 66]
+    let choices: [i32; 22] = [0; 22]
+    frame[0] = 2
+    frame[1] = 63
+    frame[2] = 100
+    frame[6] = 1
+    frame[7] = 63
+    frame[11] = 20
+    frame[13] = 63
+    frame[17] = 1
+    // The miner is waiting and the child has a better random priority.
+    // The replacement still plays first and the child can start on failure.
+    assert story_plan(frame, ARC_PERIODIC, 99, 0, ARC_NORMAL_WORLD, 0, 0, 11, 40.0, 1.0, mut choices) == 2
+    assert choices[0] == ARC_REPLACEMENT && choices[2] == ARC_CHILD
+    assert story_plan(frame, ARC_PERIODIC, 100, 0, ARC_NORMAL_WORLD, 0, 0, 2, 40.0, 1.0, mut choices) == 2
+    assert choices[0] == ARC_MINER && choices[2] == ARC_REPLACEMENT
+}
+
+test "story delivery, timing and player memories" {
+    let delays: [f64; 6] = [20.0, 65.0, 10080.0, 2.0, 1.0, 14.0]
+    let state: [i64; 6] = [0, 1, 21, 1, 0, 0]
+    assert story_launch(ARC_GIFT, 3, 0, 0, false) == 0
+    assert story_launch(ARC_GIFT, 3, 0, 0, true) == 2
+    assert story_launch(ARC_CROW, 4, 0, scare_bit(CH_WINDOW), true) == -1
+    assert story_commit(ARC_GIFT, 1, 29, 1000, 500, delays, 0.0, mut state) == 7
+    assert state[0] == 3 && state[4] == 1201000 && state[5] == 48500
+    assert !arc_ready(state[4], state[5], false, 1201000, 48500)
+    assert arc_ready(state[4], state[5], true, 1201000, 48500)
+    assert story_commit(ARC_GIFT, 5, 31, 1000, 500, delays, 0.0, mut state) == 2
+    assert state[0] == 0 && state[1] == 2 && state[2] == 0 && state[3] == 0
+    assert state[4] == 604801000 && state[5] == 336500
+    assert story_reaction(0, 0.0, 5.0, 5.0, true) == 1
+    assert story_reaction(1, 36.0, 8.0, 5.0, false) == 2
+    assert story_reaction(2, 1.0, 0.0, 5.0, true) == 2
+    assert story_goal(-10, 1, 6, 150, 10.0) == 139
+    assert story_goal(-1, 4, 3, 100000, 5.0) == 102703
+}

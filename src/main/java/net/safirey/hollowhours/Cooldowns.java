@@ -12,14 +12,14 @@ final class Cooldowns implements AutoCloseable {
     private final JavaPlugin plugin;
     private final Map<String,Long> deadlines = new HashMap<>();
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
-    private final long min, max, repeat;
+    private final double min, max, repeat;
 
     Cooldowns(JavaPlugin plugin, Settings settings) throws IOException {
         this.plugin = plugin;
         file = plugin.getDataFolder().toPath().resolve("cooldowns.properties");
-        min = Math.round(settings.number("timing.minimum-minutes")*60000);
-        max = Math.round(settings.number("timing.maximum-minutes")*60000);
-        repeat = Math.round(settings.number("timing.repeat-minutes")*60000);
+        min = settings.number("timing.minimum-minutes");
+        max = settings.number("timing.maximum-minutes");
+        repeat = settings.number("timing.repeat-minutes");
         if (!Files.exists(file)) return;
         Properties saved = new Properties();
         try (InputStream input=Files.newInputStream(file)) { saved.load(input); }
@@ -33,19 +33,18 @@ final class Cooldowns implements AutoCloseable {
         }
     }
 
-    boolean ready(UUID player, Scare s, long now) {
-        return deadlines.getOrDefault(player.toString(),0L)<=now &&
-            (s==null || deadlines.getOrDefault(player+"."+s.id,0L)<=now);
+    long due(UUID player, Scare s) {
+        return deadlines.getOrDefault(s==null?player.toString():player+"."+s.id,0L);
     }
     void start(UUID player, Scare s) {
         long now = System.currentTimeMillis();
-        deadlines.put(player.toString(), now+ThreadLocalRandom.current().nextLong(min,max+1));
+        deadlines.put(player.toString(), Blood.hour_after(now,min,max,ThreadLocalRandom.current().nextDouble()));
         markRepeat(player,s);
     }
     void markRepeat(UUID player, Scare s) {
         long now = System.currentTimeMillis();
         deadlines.values().removeIf(t -> t<=now);
-        deadlines.put(player+"."+s.id,now+repeat);
+        deadlines.put(player+"."+s.id,Blood.hour_after(now,repeat,repeat,0));
         Properties snapshot = new Properties();
         deadlines.forEach((key,t)->snapshot.setProperty(key,t.toString()));
         writer.submit(()->write(snapshot));

@@ -1,0 +1,146 @@
+namespace hollow
+
+// Append-only IDs. The original Birch Walker and Silent Forest use woodland.blood.
+priv const PROCESSION: i32 = 29
+priv const BORROWED: i32 = 30
+priv const BREAKAWAY: i32 = 31
+priv const FOLD: i32 = 32
+priv const SPLIT: i32 = 33
+
+priv fn walker_limit(kind: i32) -> i32 {
+    match kind {
+        PROCESSION => 104,
+        BORROWED => 154,
+        BREAKAWAY => 89,
+        FOLD => 112,
+        SPLIT => 119,
+        _ => 0
+    }
+}
+
+// One narrow fan of 24 candidate anchors. The first is straight ahead.
+// Header: lifetime, trunk radius, body clearance, vertical search, sight height,
+// sight cosine, left/right variation, lateral distance to check for visibility.
+@export("walker_sites")
+pub fn walker_sites(kind: i32, forced: bool, environment: i32,
+                    yaw: f64, seed: i32, mut out: [f64]) -> i32 {
+    let limit = walker_limit(kind)
+    if out.len() < 56 || limit == 0 || (!forced && (environment & 3) != 3) { return 0 }
+    let sign = if seed % 2 == 0 { 1.0 } else { -1.0 }
+    let broad = kind == PROCESSION || kind == SPLIT
+    out[0] = limit.to_f64()
+    out[1] = if forced { 0.0 } else { 4.0 }
+    out[2] = 3.0
+    out[3] = 2.0
+    out[4] = 2.3
+    out[5] = 0.86
+    out[6] = sign
+    out[7] = match kind {
+        PROCESSION => 3.95,
+        SPLIT => 2.8,
+        BREAKAWAY => 1.95,
+        _ => 0.0
+    }
+    let heading = -yaw * std.f64.PI / 180.0
+    for i in 0..24 {
+        let rank = (i + 1) / 2
+        let spread = if broad { 0.019 } else { 0.031 }
+        let offset = rank.to_f64() * spread * sign * if i % 2 == 0 { 1.0 } else { -1.0 }
+        let (x, z) = std.f64.sin_cos(heading + offset)
+        let radius = 8.6 + ((i*3 + 1) % 7).to_f64()*0.54
+        out[8+2*i] = x*radius
+        out[9+2*i] = z*radius
+    }
+    24
+}
+
+// Oriented rectangle vs. a unit floor cell. Test the axes of both rectangles,
+// so the sliver at the edge of a diagonal stride also needs a clear block.
+priv fn on_lane(side: f64, along: f64, dx: f64, dz: f64, fx: f64, fz: f64,
+                width: f64, start: f64, finish: f64) -> bool {
+    let ax = fx.abs()
+    let az = fz.abs()
+    let margin = 0.5 * (ax + az) - 0.00001
+    if side.abs() > width+margin || along < start-margin || along > finish+margin { return false }
+    let mid = 0.5 * (start + finish)
+    let reach = 0.5 * (finish - start)
+    (dx-mid*fx).abs() <= 0.5 + width*az + reach*ax
+        && (dz-mid*fz).abs() <= 0.5 + width*ax + reach*az
+}
+
+// The basis never follows a later camera turn. Body travel is confined to the
+// approved lane. Head movement can still follow the player in real time.
+// Memory: forward X/Z, handedness, advance, previous player X/Z, scene state.
+@export("walker_lane")
+pub fn walker_lane(kind: i32, x: f64, z: f64, sign: f64, mut memory: [f64], mut cells: [i32]) -> i32 {
+    let distance = std.f64.sqrt(x*x + z*z)
+    if memory.len() < 12 || walker_limit(kind) == 0 || distance < 7.8 || distance > 12.8 { return 0 }
+    let fx = x/distance
+    let fz = z/distance
+    let travel = match kind {
+        FOLD => std.num.min(7.7, distance-2.85),
+        BREAKAWAY => std.num.min(7.7, distance-2.45),
+        BORROWED => 5.6,
+        _ => 0.0
+    }
+    memory[0] = fx
+    memory[1] = fz
+    memory[2] = if sign < 0.0 { -1.0 } else { 1.0 }
+    memory[3] = travel
+    memory[4] = x
+    memory[5] = z
+    for i in 6..12 { memory[i] = 0.0 }
+    // A crossbar for figures moving abreast. Only the middle figure in
+    // Breakaway needs the long run toward the player.
+    let width = match kind {
+        PROCESSION => 4.47,
+        SPLIT => 3.37,
+        BREAKAWAY => 2.47,
+        _ => 0.0
+    }
+    let back = if kind == FOLD { -1.35 } else { -0.49 }
+    let front = travel + if kind == FOLD { 1.55 } else { 0.99 }
+    // Restrict the scan to the projection of the two rectangles. A straight
+    // 10-block path needs ten cell checks, not a 19 x 19 search around it.
+    let cross_x = width*fz.abs() + 0.49*fx.abs()
+    let cross_z = width*fx.abs() + 0.49*fz.abs()
+    let from_x = (std.num.min(-cross_x, std.num.min(back*fx, front*fx)-0.49*fz.abs())-0.5).to_i32()
+    let from_z = (std.num.min(-cross_z, std.num.min(back*fz, front*fz)-0.49*fx.abs())-0.5).to_i32()
+    let to_x = (std.num.max(cross_x, std.num.max(back*fx, front*fx)+0.49*fz.abs())+0.5).to_i32()
+    let to_z = (std.num.max(cross_z, std.num.max(back*fz, front*fz)+0.49*fx.abs())+0.5).to_i32()
+    let count: u64 = 0
+    for i in 0..(to_x-from_x+1).to_u64() {
+        let dx = i.to_i32() + from_x
+        for j in 0..(to_z-from_z+1).to_u64() {
+            let dz = j.to_i32() + from_z
+            let a = dx.to_f64()
+            let b = dz.to_f64()
+            let side = a*fz - b*fx
+            let along = a*fx + b*fz
+            let cross = width > 0.0 && on_lane(side, along, a, b, fx, fz, width, -0.49, 0.49)
+            let run = travel > 0.0 && on_lane(side, along, a, b, fx, fz, 0.49, back, front)
+            if !cross && !run { continue }
+            if 2*count+1 >= cells.len() { return 0 }
+            cells[2*count] = dx
+            cells[2*count+1] = dz
+            count += 1
+        }
+    }
+    count.to_i32()
+}
+
+test "walker sites require woodland at night and cover their whole route" {
+    let coords: [f64; 56] = [0.0; 56]
+    let memory: [f64; 12] = [0.0; 12]
+    let cells: [i32; 128] = [0; 128]
+    assert walker_sites(FOLD, false, 1, 0.0, 94, mut coords) == 0
+    assert walker_sites(FOLD, false, 2, 0.0, 94, mut coords) == 0
+    assert walker_sites(FOLD, false, 3, 0.0, 94, mut coords) == 24 && coords[1] > 0.0
+    assert walker_sites(FOLD, true, 0, 0.0, 94, mut coords) == 24 && coords[1] == 0.0
+    assert walker_lane(PROCESSION, 0.0, -9.0, 1.0, mut memory, mut cells) == 9
+    assert cells[0] == -4 && cells[16] == 4 && cells[17] == 0
+    assert walker_lane(FOLD, 0.0, -9.0, -1.0, mut memory, mut cells) == 10
+    assert cells[1] == -8 && cells[19] == 1
+    assert walker_lane(BREAKAWAY, 7.8, 7.8, 1.0, mut memory, mut cells) > 20
+    assert walker_lane(FOLD, 1.0, 0.0, 1.0, mut memory, mut cells) == 0
+}

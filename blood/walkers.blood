@@ -1,0 +1,384 @@
+namespace hollow
+
+// Each actor gets an independent 13-number row. The first nine scalars go
+// straight to walker_pose. The remaining four drive sound and interpolation.
+@derive(Copy)
+priv struct WalkerView {
+    fx: f64
+    fz: f64
+    yaw: f64
+    side: f64
+    along: f64
+    sign: f64
+    travel: f64
+}
+
+priv struct WalkerBeat {
+    side: f64 = 0.0
+    along: f64 = 0.0
+    body: f64 = 0.0
+    face: f64 = 0.0
+    tilt: f64 = 0.0
+    lean: f64 = 0.0
+    fold: f64 = 0.0
+    gait: f64 = 0.0
+    swing: f64 = 0.0
+    sound: i32 = 0
+    pitch: f64 = 1.0
+    gain: f64 = 1.0
+    fast: bool = false
+}
+
+priv fn walker_ramp(tick: i32, start: i32, duration: i32) -> f64 {
+    std.f64.clamp((tick-start).to_f64()/duration.to_f64(), 0.0, 1.0)
+}
+
+priv fn walker_ease(tick: i32, start: i32, duration: i32) -> f64 {
+    let v = walker_ramp(tick, start, duration)
+    v*v*(3.0-2.0*v)
+}
+
+priv fn walker_look(view: WalkerView, side: f64, along: f64) -> f64 {
+    std.f64.atan2(view.side-side, view.along-along)
+}
+
+// One weight transfer per 0.7 blocks. A triangular stride keeps the planted
+// foot still. Only its partner leaves the ground, with a parabolic lift.
+priv fn walker_stride(mut beat: WalkerBeat, distance: f64, span: f64) {
+    if distance <= 0.0 || distance >= span { return }
+    let scale = (span/0.7+0.5).to_i32().to_f64()/span
+    let phase = distance*scale + 0.5
+    let step = phase.to_i32()
+    let frac = phase-step.to_f64()
+    let leg = if step%2 == 0 { 1.0 } else { -1.0 }
+    let edge = std.num.min(1.0, 2.0*std.num.min(distance, span-distance)*scale)
+    beat.gait = leg*(2.0*frac-1.0)
+    beat.swing = leg*4.0*frac*(1.0-frac)*edge
+}
+
+// Sound slots: woody foot, twig snap, twitch, sway, grass foot, roots, freeze.
+priv fn walker_sound(mut beat: WalkerBeat, id: i32, pitch: f64, gain: f64) {
+    beat.sound = id
+    beat.pitch = pitch
+    beat.gain = gain
+}
+
+priv fn walker_row(view: WalkerView, beat: WalkerBeat, tick: i32, row: u64, mut out: [f64]) {
+    let k = row*13
+    out[k] = view.fx*beat.along + view.fz*beat.side
+    out[k+1] = view.fz*beat.along - view.fx*beat.side
+    out[k+2] = view.yaw+beat.body
+    out[k+3] = view.yaw+beat.face
+    out[k+4] = beat.tilt
+    out[k+5] = beat.lean
+    out[k+6] = beat.fold
+    out[k+7] = beat.gait
+    out[k+8] = beat.swing
+    out[k+9] = beat.sound.to_f64()
+    out[k+10] = beat.pitch
+    out[k+11] = beat.gain
+    out[k+12] = if tick == 0 { 0.0 } else if beat.fast { 1.0 }
+                else if tick%2 == 0 { 2.0 } else { -1.0 }
+}
+
+// Three bodies keep marching in one direction. The heads turn separately,
+// and remain trained on the player even as the feet finish their last step.
+priv fn walker_procession(view: WalkerView, tick: i32, mut out: [f64]) -> i32 {
+    let progress = walker_ramp(tick, 12, 60)
+    let mask: i32 = 0
+    for i in 0..3 {
+        let rank = i.to_i32()
+        let turn = 22 + 12*rank
+        let gone = 88 + 8*rank
+        if tick > gone { continue }
+        let side = view.sign*(4.2*progress-0.15-1.9*i.to_f64())
+        let body = view.sign*std.f64.PI*0.5
+        let swivel = walker_ease(tick, turn, 5)
+        let face = body + (walker_look(view, side, 0.0)-body)*swivel
+        let beat = WalkerBeat { side, body, face, fast: tick >= turn && tick <= turn+5 }
+        beat.tilt = view.sign*(0.39*walker_ease(tick, 74, 4)-0.07*walker_ease(tick, 81, 3))
+        walker_stride(mut beat, 4.2*progress, 4.2)
+        if tick == 0 && i == 0 { walker_sound(mut beat, 4, 0.65, 0.85) }
+        if tick >= 17 && tick < 72 && (tick-17)%10 == 0 && (tick-17)/10%3 == rank {
+            walker_sound(mut beat, 5, 0.68+0.07*i.to_f64(), 0.8)
+        }
+        if tick == turn { walker_sound(mut beat, 3, 0.78+0.08*i.to_f64(), 0.64) }
+        if tick == 74 && i == 1 { walker_sound(mut beat, 2, 0.61, 0.9) }
+        if tick < gone { mask = mask | (1 << rank) }
+        walker_row(view, beat, tick, i, mut out)
+    }
+    mask
+}
+
+// The first few steps are a copy of the player's horizontal travel. After
+// a full pause the copy takes exactly one more step of its own. A stationary
+// player gets the same impossible step after three seconds of stillness.
+priv fn walker_borrow(view: WalkerView, tick: i32, movement: f64,
+                      mut memory: [f64], mut out: [f64]) -> i32 {
+    let old = memory[6]
+    if memory[8] == 0.0 {
+        // A player walking straight toward the copy closes the gap twice as
+        // quickly. Reserve space for its last step without ever backing up.
+        let cap = std.f64.clamp(view.along-3.05, 0.0, 4.9)
+        if movement > 0.018 && old < cap {
+            memory[6] = std.num.min(cap, old + std.num.min(movement, 0.32))
+            memory[7] = 0.0
+        } else {
+            memory[7] += 1.0
+        }
+        if (memory[6] > 0.08 && memory[7] >= 12.0) || (memory[6] <= 0.08 && tick >= 60)
+            || memory[6] >= 4.9 || tick >= 100 {
+            memory[8] = tick.to_f64()
+        }
+    }
+    let late = if memory[8] == 0.0 { -1 } else { tick-memory[8].to_i32() }
+    let extra = 0.7*walker_ease(late, 11, 12)
+    let at = memory[6]+extra
+    let beat = WalkerBeat { along: at, face: walker_look(view, 0.0, at), fast: true }
+    beat.lean = 0.31*walker_ease(late, 25, 9)
+    beat.tilt = view.sign*(0.21*walker_ease(tick, 8, 14) - 0.63*walker_ease(late, 2, 5))
+    if late < 11 {
+        walker_stride(mut beat, memory[6], 4.9)
+        let rest = 1.0 - std.f64.clamp(memory[7]/5.0, 0.0, 1.0)
+        beat.gait *= rest
+        beat.swing *= rest
+    } else {
+        walker_stride(mut beat, extra, 0.7)
+    }
+    if tick == 0 { walker_sound(mut beat, 6, 0.68, 0.85) }
+    if (memory[6]/0.7+0.5).to_i32() > (old/0.7+0.5).to_i32() {
+        walker_sound(mut beat, 5, 0.86, 0.7)
+    }
+    if late == 2 { walker_sound(mut beat, 3, 0.63, 0.74) }
+    if late == 22 { walker_sound(mut beat, 1, 0.53, 1.0) }
+    walker_row(view, beat, tick, 0, mut out)
+    if late >= 48 { 0 } else { 1 }
+}
+
+// Facing the middle shortens the wait. Its two companions turn to look at
+// it, never at the player. It turns head first, then runs out of the line.
+priv fn walker_breakaway(view: WalkerView, tick: i32, aim: f64,
+                         mut memory: [f64], mut out: [f64]) -> i32 {
+    if memory[9] == 0.0 && ((tick >= 12 && aim > 0.976) || tick >= 24) {
+        memory[9] = tick.to_f64()
+    }
+    let t = if memory[9] > 0.0 { tick-memory[9].to_i32() } else { -1 }
+    let progress = walker_ramp(t, 24, 25)
+    let at = view.travel*progress
+    let back = std.f64.PI*view.sign
+    let beat = WalkerBeat {
+        along: at
+        body: back*(1.0-walker_ease(t, 14, 8))
+        face: back+(walker_look(view, 0.0, at)-back)*walker_ease(t, 12, 5)
+        lean: 0.36*(walker_ease(t, 19, 5)-walker_ease(t, 48, 4))
+        tilt: -0.5*view.sign*walker_ease(t, 52, 5)
+        fast: t >= 12
+    }
+    walker_stride(mut beat, at, view.travel)
+    if tick == 0 { walker_sound(mut beat, 2, 0.55, 0.72) }
+    if t == 12 { walker_sound(mut beat, 3, 0.55, 0.92) }
+    if t >= 25 && t < 49 && (t-25)%3 == 0 {
+        walker_sound(mut beat, 1, if t%2 == 0 { 0.72 } else { 0.93 }, 0.52+progress*0.44)
+    }
+    if t == 49 { walker_sound(mut beat, 7, 0.73, 1.0) }
+    walker_row(view, beat, tick, 0, mut out)
+    if t >= 65 { return 0 }
+    if t >= 44 { return 1 }
+    for i in 1..3 {
+        let side = if i == 1 { -1.0 } else { 1.0 }
+        let before = -side*std.f64.PI
+        let turn = -side*std.f64.PI*0.5
+        let wing = WalkerBeat {
+            side: side*1.95
+            body: before + (turn-before)*walker_ease(t, 2, 8)
+            face: before + (turn-before)*walker_ease(t, 0, 5) + side*std.f64.atan2(at, 1.95)
+            fast: t >= 0 && t <= 10
+        }
+        if t == 0 { walker_sound(mut wing, 4, 0.63, 0.44) }
+        walker_row(view, wing, tick, i, mut out)
+    }
+    7
+}
+
+// It keeps its eyes up through the fold. The charge starts only after all
+// four limbs are planted. The last change of height is deliberately abrupt.
+priv fn walker_fold(view: WalkerView, tick: i32, mut out: [f64]) -> i32 {
+    let lower = walker_ease(tick, 26, 29)
+    let rise = walker_ease(tick, 91, 6)
+    let progress = walker_ramp(tick, 66, 24)
+    let at = view.travel*progress
+    let beat = WalkerBeat {
+        along: at
+        face: walker_look(view, 0.0, at)
+        tilt: view.sign*(0.5*walker_ease(tick, 9, 10) - 0.5*walker_ease(tick, 37, 17)
+                        - 0.28*walker_ease(tick, 98, 4))
+        lean: 0.18*walker_ease(tick, 14, 14)
+        fold: lower-rise
+        fast: tick >= 66
+    }
+    walker_stride(mut beat, at, view.travel)
+    if tick == 0 { walker_sound(mut beat, 4, 0.56, 0.74) }
+    if tick == 11 { walker_sound(mut beat, 3, 0.64, 0.64) }
+    if tick == 34 { walker_sound(mut beat, 2, 0.56, 0.82) }
+    if tick == 55 { walker_sound(mut beat, 6, 0.53, 0.92) }
+    if tick >= 66 && tick < 90 && tick%3 == 0 {
+        walker_sound(mut beat, if tick%2 == 0 { 1 } else { 6 }, 0.75+0.46*progress, 0.56+0.4*progress)
+    }
+    if tick == 92 { walker_sound(mut beat, 2, 0.61, 1.0) }
+    walker_row(view, beat, tick, 0, mut out)
+    if tick < walker_limit(FOLD) { 1 } else { 0 }
+}
+
+// One outline becomes three. The centre vanishes, both copies walk back
+// toward the vacancy, and only one of the two makes it to the last step.
+priv fn walker_split(view: WalkerView, tick: i32, mut out: [f64]) -> i32 {
+    let mask: i32 = 0
+    if tick < 66 {
+        let middle = WalkerBeat {
+            face: walker_look(view, 0.0, 0.0)
+            tilt: view.sign*(0.36*walker_ease(tick, 8, 8)-0.36*walker_ease(tick, 52, 4))
+        }
+        if tick == 0 { walker_sound(mut middle, 3, 0.64, 0.8) }
+        if tick == 65 { walker_sound(mut middle, 7, 0.72, 0.82) }
+        walker_row(view, middle, tick, 0, mut out)
+        mask = 1
+    }
+    for i in 1..3 {
+        let start = if i == 1 { 18 } else { 32 }
+        let end = if i == 1 { 119 } else { 101 }
+        if tick < start || tick >= end { continue }
+        let sign = view.sign * if i == 1 { -1.0 } else { 1.0 }
+        let outward = walker_ramp(tick, start, 24)
+        let inward = walker_ramp(tick, 80, 24)
+        let side = sign*(0.35+2.45*outward-2.8*inward)
+        let away = sign*std.f64.PI*0.5
+        let looking = walker_look(view, side, 0.0)
+        let turn = walker_ease(tick, 67, 10)
+        let back = walker_ease(tick, 100, 6)
+        let beat = WalkerBeat {
+            side
+            body: away*(1.0-2.0*turn+back)
+            face: looking + (-away-looking)*(walker_ease(tick, 57, 6)-walker_ease(tick, 86, 5))
+            tilt: sign*(0.18*walker_ease(tick, start, 12) + 0.32*walker_ease(tick, 104, 4))
+            fast: (tick >= 57 && tick <= 77) || tick >= 86
+        }
+        if tick < 80 {
+            walker_stride(mut beat, 2.45*outward, 2.45)
+        } else {
+            walker_stride(mut beat, 2.8*inward, 2.8)
+        }
+        if tick == start { walker_sound(mut beat, 6, 0.59, 0.9) }
+        if tick == 57 { walker_sound(mut beat, 3, 0.79, 0.46) }
+        if tick >= 83 && tick < 100 && (tick-83)%6 == 0 {
+            walker_sound(mut beat, 5, 0.78, 0.44)
+        }
+        if tick == 104 { walker_sound(mut beat, 2, 0.81, 0.84) }
+        walker_row(view, beat, tick, i, mut out)
+        mask = mask | (1 << i.to_i32())
+    }
+    mask
+}
+
+// Positive bits are present figures. Zero retires the scene. The host checks
+// its real blocks and entities, passes eye alignment and relative feet, and
+// applies only the requested poses. No mob AI, damage or block edits.
+@export("walker_tick")
+pub fn walker_tick(kind: i32, tick: i32, x: f64, y: f64, z: f64, aim: f64,
+                   mut memory: [f64], mut out: [f64]) -> i32 {
+    if memory.len() < 12 || out.len() < 39 || tick < 0 || tick >= walker_limit(kind) { return 0 }
+    let fx = memory[0]
+    let fz = memory[1]
+    let dx = x-memory[4]
+    let dz = z-memory[5]
+    let stride_sq = dx*dx + dz*dz
+    if stride_sq > 16.0 || x*x+z*z > 625.0 || y.abs() > 5.0 { return 0 }
+    memory[4] = x
+    memory[5] = z
+    let view = WalkerView {
+        fx, fz
+        yaw: std.f64.atan2(fx, fz)
+        side: x*fz-z*fx
+        along: x*fx+z*fz
+        sign: memory[2]
+        travel: memory[3]
+    }
+    let mask = match kind {
+        PROCESSION => walker_procession(view, tick, mut out),
+        BORROWED => walker_borrow(view, tick, std.f64.sqrt(stride_sq), mut memory, mut out),
+        BREAKAWAY => walker_breakaway(view, tick, aim, mut memory, mut out),
+        FOLD => walker_fold(view, tick, mut out),
+        SPLIT => walker_split(view, tick, mut out),
+        _ => 0
+    }
+    // Retire the scene before the player's head can enter the figure.
+    for i in 0..3 {
+        if (mask & (1 << i.to_i32())) == 0 { continue }
+        let ax = x-out[i*13]
+        let az = z-out[i*13+1]
+        let stop = 1.15 + out[i*13+6]*0.55
+        if ax*ax + az*az < stop*stop { return 0 }
+    }
+    mask
+}
+
+test "walker finale and moving alternatives keep separate timing and exits" {
+    let state: [f64; 12] = [0.0; 12]
+    let frame: [f64; 39] = [0.0; 39]
+    let cells: [i32; 128] = [0; 128]
+    assert walker_lane(PROCESSION, 0.0, 9.0, 1.0, mut state, mut cells) > 0
+    assert walker_tick(PROCESSION, 0, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 7
+    let start = frame[0]
+    assert walker_tick(PROCESSION, 30, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 7
+    assert frame[0] > start && frame[3] < 0.0 && frame[16] == frame[15]
+    assert walker_tick(PROCESSION, 90, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 6
+    assert walker_tick(PROCESSION, 98, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 4
+    assert walker_tick(PROCESSION, 104, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 0
+    assert walker_lane(SPLIT, 0.0, 9.0, 1.0, mut state, mut cells) > 0
+    let times: [i32; 6] = [0, 22, 38, 70, 107, 119]
+    let masks: [i32; 6] = [1, 3, 7, 6, 2, 0]
+    for i in 0..6 {
+        assert walker_tick(SPLIT, times[i], 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == masks[i]
+    }
+    assert frame[13].abs() < 0.001
+}
+
+test "walker follows the real stop and takes one unprompted step" {
+    let state: [f64; 12] = [0.0; 12]
+    let frame: [f64; 39] = [0.0; 39]
+    let cells: [i32; 128] = [0; 128]
+    assert walker_lane(BORROWED, 0.0, 9.0, 1.0, mut state, mut cells) > 0
+    for i in 0..61 {
+        let x = std.num.min(10.0, i.to_f64())*0.2
+        assert walker_tick(BORROWED, i.to_i32(), x, 0.0, 9.0, 1.0, mut state, mut frame) == 1
+        if i >= 10 && i < 33 { assert (frame[1]-2.0).abs() < 0.0001 }
+        if i == 44 { assert frame[9] == 1.0 }
+    }
+    assert (frame[1]-2.7).abs() < 0.0001
+    assert walker_tick(BORROWED, 70, 2.0, 0.0, 9.0, 1.0, mut state, mut frame) == 0
+    assert walker_lane(BORROWED, 0.0, 9.0, 1.0, mut state, mut cells) > 0
+    for i in 0..63 {
+        let z = 9.0-std.num.min(20.0, i.to_f64())*0.2
+        assert walker_tick(BORROWED, i.to_i32(), 0.0, 0.0, z, 1.0, mut state, mut frame) == 1
+    }
+    assert frame[1] > 3.5 && frame[1] < 3.85
+}
+
+test "walker rush stops short and the fold rises with its eyes on the player" {
+    let state: [f64; 12] = [0.0; 12]
+    let frame: [f64; 39] = [0.0; 39]
+    let cells: [i32; 128] = [0; 128]
+    assert walker_lane(BREAKAWAY, 0.0, 9.0, -1.0, mut state, mut cells) > 0
+    assert walker_tick(BREAKAWAY, 12, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 7
+    assert walker_tick(BREAKAWAY, 35, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 7
+    assert frame[1] == 0.0 && frame[15] != frame[2]
+    assert walker_tick(BREAKAWAY, 65, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 1
+    assert (frame[1]-6.55).abs() < 0.0001
+    assert walker_lane(FOLD, 0.0, 9.0, 1.0, mut state, mut cells) > 0
+    assert walker_tick(FOLD, 60, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 1
+    assert frame[6] == 1.0 && frame[1] == 0.0
+    assert walker_tick(FOLD, 80, 1.0, 0.0, 9.0, 1.0, mut state, mut frame) == 1
+    assert frame[6] == 1.0 && frame[1] > 3.0 && frame[3] > 0.0
+    assert walker_tick(FOLD, 99, 0.0, 0.0, 9.0, 1.0, mut state, mut frame) == 1
+    assert frame[6] == 0.0 && (frame[1]-6.15).abs() < 0.0001
+    assert walker_tick(FOLD, 100, 0.0, 0.0, 7.0, 1.0, mut state, mut frame) == 0
+}

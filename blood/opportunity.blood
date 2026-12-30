@@ -1,0 +1,138 @@
+namespace hollow
+
+// Trigger 0..6 shares the story event layout. Lightning has no attached
+// chapter. RANDOM is the operator command and intentionally skips timers.
+priv const H_FLASH: i32 = 7
+priv const H_RANDOM: i32 = -1
+priv const H_WATCHER: i32 = 10
+priv const H_SCARES: u64 = 44
+
+@export("hour_scare_count")
+pub fn hour_scare_count() -> i32 { H_SCARES.to_i32() }
+
+// Scare IDs now reach past the end of a 32-bit mask. Keep the shift itself
+// wide, including for story scenes that share the same active scare mask.
+priv fn scare_bit(kind: i32) -> i64 {
+    let one: i64 = 1
+    one << kind.to_i64()
+}
+
+priv fn all_scares() -> i64 { scare_bit(H_SCARES.to_i32()) - 1 }
+
+// Return which schedulers to consult, in order (1: stories, 2: standalone).
+// The 1.2.1 ordinary cooldown must never suppress a story opportunity.
+@export("hour_opportunity")
+pub fn hour_opportunity(trigger: i32, blocked: i32, chance: f64, roll: f64,
+                        now: i64, ordinary_due: i64) -> i32 {
+    if blocked != 0 || roll >= chance { return 0 }
+    let schedule: i32 = if trigger == H_FLASH { 0 } else { 1 }
+    if ordinary_due <= now && (trigger == H_FLASH || trigger <= ARC_ORE) {
+        schedule = schedule | 2
+    }
+    schedule
+}
+
+priv fn available_at(trigger: i32) -> i64 {
+    let events = scare_bit(CH_ORE) | scare_bit(CH_MESSAGE) | scare_bit(CH_GUEST) | scare_bit(H_WATCHER)
+    match trigger {
+        H_RANDOM => all_scares(),
+        ARC_PERIODIC => all_scares() ^ events,
+        ARC_WAKE => scare_bit(CH_MESSAGE),
+        ARC_DOOR => scare_bit(CH_GUEST),
+        ARC_ORE => scare_bit(CH_ORE),
+        H_FLASH => scare_bit(H_WATCHER),
+        _ => 0
+    }
+}
+
+// Shuffle once, then attempt locations in order. A failed setup consumes
+// neither a cooldown nor another opportunity roll. Entropy comes from the
+// host and a saved seed reproduces the exact order for a given input.
+@export("hour_queue")
+pub fn hour_queue(trigger: i32, enabled: i64, active: i64, gift_reserved: bool,
+                  now: i64, due: [i64], seed: i32, mut order: [i32]) -> i32 {
+    if due.len() != H_SCARES || order.len() < H_SCARES || seed <= 0 || seed == std.i32.MAX { return -1 }
+    let pool = available_at(trigger) & enabled & (all_scares() ^ active)
+    if trigger != H_RANDOM && gift_reserved { pool = pool & (all_scares() ^ scare_bit(CH_CAT)) }
+    let count: u64 = 0
+    for i in 0..H_SCARES {
+        if (pool & scare_bit(i.to_i32())) == 0 { continue }
+        if trigger != H_RANDOM && due[i] > now { continue }
+        order[count] = i.to_i32()
+        count += 1
+    }
+    let random = seed.to_u64()
+    let left = count
+    while left > 1 {
+        let cutoff = 2147483646 - 2147483646 % left
+        random = (random * 48271) % 2147483647
+        while random > cutoff { random = (random * 48271) % 2147483647 }
+        let slot = (random - 1) % left
+        left -= 1
+        let last = order[left]
+        order[left] = order[slot]
+        order[slot] = last
+    }
+    count.to_i32()
+}
+
+@export("hour_after")
+pub fn hour_after(now: i64, minimum: f64, maximum: f64, roll: f64) -> i64 {
+    let lo = (minimum * 60000.0 + 0.5).to_i64()
+    let hi = (maximum * 60000.0 + 0.5).to_i64()
+    let offset = std.num.min(hi - lo, ((hi - lo + 1).to_f64() * roll).to_i64())
+    arc_deadline(now, lo + offset)
+}
+
+@export("hour_start")
+pub fn hour_start(kind: i32, active: i64, forced: bool, normal: bool) -> i32 {
+    if kind < 0 || kind >= H_SCARES.to_i32() || (active & scare_bit(kind)) != 0 { return -1 }
+    if !forced && kind == CH_CAT && !normal { return 0 }
+    if !forced && kind == CH_CROW { return 2 }
+    1
+}
+
+test "periodic and forced draws preserve independent timers and story priority" {
+    let due = Vec.filled<i64>(H_SCARES, 0)
+    let queue = Vec.filled<i32>(H_SCARES, 0)
+    assert hour_opportunity(ARC_WAKE, 0, 25.0, 24.9, 90, 100) == 1
+    assert hour_opportunity(ARC_WAKE, 0, 25.0, 25.0, 90, 100) == 0
+    assert hour_opportunity(ARC_STONE, 0, 100.0, 0.0, 90, 0) == 1
+    assert hour_opportunity(H_FLASH, 0, 100.0, 0.0, 90, 0) == 2
+    assert hour_opportunity(ARC_PERIODIC, 1, 100.0, 0.0, 90, 0) == 0
+    assert hour_opportunity(ARC_PERIODIC, 0, 100.0, 0.0, 90, 0) == 3
+    due[CH_FOX.to_u64()] = 123
+    let count = hour_queue(ARC_PERIODIC, all_scares(), 0, true, 122, due, 42, mut queue)
+    assert count == 38
+    let mask: i64 = 0
+    for i in 0..count.to_u64() { mask = mask | scare_bit(queue[i]) }
+    assert mask == (available_at(ARC_PERIODIC) ^ scare_bit(CH_CAT) ^ scare_bit(CH_FOX))
+    assert hour_queue(H_RANDOM, all_scares(), 0, true, 122, due, 42, mut queue) == 44
+    assert hour_queue(ARC_ORE, all_scares(), 0, false, 122, due, 42, mut queue) == 1 && queue[0] == CH_ORE
+    assert hour_after(14, 9.0, 20.0, 0.0) == 540014
+    assert hour_after(14, 9.0, 20.0, 0.999999999) == 1200014
+}
+
+test "walker and figure masks keep the high ordinals separate from earlier scares" {
+    let due = Vec.filled<i64>(H_SCARES, 0)
+    let queue = Vec.filled<i32>(H_SCARES, 0)
+    assert all_scares() == 0xfffffffffff
+    assert hour_start(44, 0, true, true) == -1
+    for i in 29..H_SCARES {
+        let kind = i.to_i32()
+        let bit = scare_bit(kind)
+        assert hour_queue(ARC_PERIODIC, bit, 0, false, 100, due, 7, mut queue) == 1 && queue[0] == kind
+        assert hour_queue(H_RANDOM, bit, bit, false, 100, due, 7, mut queue) == 0
+        assert hour_start(kind, bit, true, true) == -1
+        assert hour_start(kind, 3, true, true) == 1
+        assert hour_start(0, bit, true, true) == 1 && hour_start(1, bit, true, true) == 1
+        if kind >= 32 {
+            let low = scare_bit(kind-32)
+            assert hour_queue(H_RANDOM, bit | low, low, false, 100, due, 7, mut queue) == 1 && queue[0] == kind
+            assert hour_queue(H_RANDOM, bit | low, bit, false, 100, due, 7, mut queue) == 1 && queue[0] == kind-32
+        }
+        due[i] = 101
+        assert hour_queue(ARC_PERIODIC, bit, 0, false, 100, due, 7, mut queue) == 0
+        assert hour_queue(H_RANDOM, bit, 0, false, 100, due, 7, mut queue) == 1 && queue[0] == kind
+    }
+}

@@ -22,13 +22,13 @@ final class StoryProgress {
     void remember(Location loc) {
         world=loc.getWorld().getUID().toString();
         x=loc.getX(); y=loc.getY(); z=loc.getZ();
-        if(Scene.loaded(loc)) biome=loc.getBlock().getBiome().getKey().toString();
+        if(Scene.loaded(loc)) biome=loc.getBlock().getBiome().getKeyOrThrow().toString();
     }
     Location origin(World current) {
         return current.getUID().toString().equals(world) ? new Location(current,x,y,z) : null;
     }
     boolean ready(World current,long now) {
-        return due<=now && (worldDue==0 || (origin(current)!=null && current.getFullTime()>=worldDue));
+        return Blood.story_ready(due,worldDue,world.equals(current.getUID().toString()),now,current.getFullTime());
     }
     static StoryProgress load(Player p,Story story) {
         StoryProgress state=new StoryProgress(story);

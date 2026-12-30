@@ -12,7 +12,8 @@ final class Protections implements Listener {
     Protections(HollowHours plugin) { this.plugin=plugin; }
     private Encounter actor(Entity entity) { return entity==null?null:plugin.actors.get(entity.getUniqueId()); }
     private boolean tagged(Entity entity) { return actor(entity)!=null; }
-    private boolean miner(Encounter e) { return e!=null && e.kind==Scare.FORGOTTEN_MINER && !e.hit; }
+    private boolean miner(Encounter e) { return e!=null && Blood.hour_miner(e.kind.ordinal(),e.hit); }
+    private int role(Encounter scene) { return scene==null?-1:miner(scene)?1:0; }
 
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void filter(EntityDamageEvent ev) {
@@ -22,9 +23,10 @@ final class Protections implements Listener {
             Encounter source=actor(attacker);
             if(attacker instanceof Projectile projectile && projectile.getShooter() instanceof Entity shooter)
                 source=actor(shooter);
-            if(source!=null && (!miner(source) || !(ev.getEntity() instanceof Player)
-                || ev.getCause()!=EntityDamageEvent.DamageCause.ENTITY_ATTACK)) ev.setCancelled(true);
-            if(victim!=null && !miner(victim)) ev.setCancelled(true);
+            if ((victim!=null || source!=null) && !Blood.hour_damage(role(source), role(victim),
+                    ev.getCause()==EntityDamageEvent.DamageCause.ENTITY_ATTACK, ev.getEntity() instanceof Player)) {
+                ev.setCancelled(true);
+            }
         } else if(victim!=null) ev.setCancelled(true);
     }
 
@@ -72,9 +74,9 @@ final class Protections implements Listener {
     @EventHandler(ignoreCancelled=true)
     public void ride(VehicleEnterEvent ev) {
         Encounter vehicle=actor(ev.getVehicle());
-        if(vehicle!=null && actor(ev.getEntered())!=vehicle) ev.setCancelled(true);
         Encounter rider=actor(ev.getEntered());
-        if(rider!=null && rider!=vehicle && rider.kind!=Scare.PASSENGER) ev.setCancelled(true);
+        if ((vehicle!=null || rider!=null) && !Blood.hour_vehicle(vehicle!=null,
+                rider==null?-1:rider.kind.ordinal(),rider==vehicle)) ev.setCancelled(true);
     }
     @EventHandler(ignoreCancelled=true)
     public void collision(VehicleEntityCollisionEvent ev) {
@@ -84,13 +86,8 @@ final class Protections implements Listener {
     public void teleport(EntityTeleportEvent ev) {
         Encounter e=actor(ev.getEntity());
         if(e==null) return;
-        if(e.chapter!=null && !(ev.getEntity() instanceof Enderman)) return;
-        switch(e.kind) {
-            case SCARECROW, BIRCH_WALKER, CAMPSITE, LOST_CHILD, BOTTOMLESS_PIT,
-                 MINECART, CEILING_CRAWLER, IRON_WITNESS, SOULS_REMEMBER, GIFT, OCCUPIED_BED -> {}
-            case LAST_ENDERMAN -> { if(ev.getEntity() instanceof Enderman) ev.setCancelled(true); }
-            default -> ev.setCancelled(true);
-        }
+        if(!Blood.hour_movable(e.kind.ordinal(),e.chapter!=null,ev.getEntity() instanceof Enderman,
+                ev.getEntity() instanceof Display)) ev.setCancelled(true);
     }
     @EventHandler(ignoreCancelled=true)
     public void leash(PlayerLeashEntityEvent ev) { if(tagged(ev.getEntity())) ev.setCancelled(true); }

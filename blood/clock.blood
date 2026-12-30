@@ -1,0 +1,83 @@
+namespace hollow
+
+// The bridge refuses to start on a different game/host interface.
+@export("hour_abi")
+pub fn hour_abi() -> i32 { return 20201 }
+
+@export("hour_alive")
+pub fn hour_alive(hit: bool, online: bool, dead: bool, same_world: bool, actors_ok: bool) -> bool {
+    return !hit && online && !dead && same_world && actors_ok
+}
+
+// History slots: next periodic check, mining pause, earliest next stone
+// opportunity, last walk and last dig. The clock uses server ticks. Story
+// deadlines and waits between standalone encounters instead use wall time.
+@export("hour_record")
+pub fn hour_record(event: i32, now: i64, interval: i32, stride_sq: f64, mut times: [i64]) -> i32 {
+    if times.len() != 5 { return -1 }
+    if event == 0 {
+        times[0] = now + interval.to_i64()
+        times[1] = -1
+        times[2] = now
+        times[3] = now - 1000
+        times[4] = now - 1000
+        return 0
+    }
+    if event == 1 {
+        times[1] = now + 8
+        times[4] = now
+        return 0
+    }
+    if stride_sq > 0.0225 { times[3] = now }
+    let actions: i32 = if now - times[4] > 100 { 1 } else { 0 }
+    if times[1] >= 0 && now >= times[1] {
+        times[1] = -1
+        if now >= times[2] {
+            times[2] = now + interval.to_i64()
+            actions = actions | 2
+        }
+    }
+    if now >= times[0] {
+        times[0] = now + interval.to_i64()
+        actions = actions | 4
+    }
+    actions
+}
+
+@export("hour_ticks")
+pub fn hour_ticks(seconds: f64) -> i32 {
+    (20.0 * seconds + 0.5).to_i32()
+}
+
+@export("hour_anchor")
+pub fn hour_anchor(distance_sq: f64, radius: f64) -> bool {
+    distance_sq < 0.0 || distance_sq > radius*radius
+}
+
+@export("hour_wake")
+pub fn hour_wake(elapsed: i64, distance_sq: f64, sleeping: bool) -> bool {
+    !sleeping && elapsed > 0 && elapsed <= 5 && distance_sq < 36.0
+}
+
+@export("hour_flash")
+pub fn hour_flash(distance_sq: f64, radius: f64) -> bool {
+    distance_sq <= radius*radius
+}
+
+@export("hour_advance")
+pub fn hour_advance(keep: bool, age: i32, limit: i32) -> bool {
+    keep && age < limit
+}
+
+test "mining pause coalesces block events without hiding periodic checks" {
+    let times: [i64; 5] = [0; 5]
+    assert hour_record(0, 0, 100, 0.0, mut times) == 0
+    assert hour_record(1, 4, 100, 0.0, mut times) == 0
+    assert hour_record(1, 8, 100, 0.0, mut times) == 0
+    assert hour_record(2, 15, 100, 0.01, mut times) == 0 && times[3] < 0
+    assert hour_record(2, 20, 100, 1.0, mut times) == 2 && times[3] == 20
+    assert hour_record(1, 90, 100, 0.0, mut times) == 0
+    assert hour_record(2, 100, 100, 0.0, mut times) == 4
+    assert hour_record(2, 195, 100, 0.0, mut times) == 1
+    assert hour_wake(5, 35.9, false) && !hour_wake(6, 1.0, false)
+}

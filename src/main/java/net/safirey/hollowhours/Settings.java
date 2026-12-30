@@ -105,7 +105,7 @@ final class Settings {
         if(key.equals("volume") && !fields.containsKey(s.path(key))) return 1;
         return number(s.path(key));
     }
-    int ticks(Scare s,String key) { return (int)Math.round(20*get(s,key)); }
+    int ticks(Scare s,String key) { return Blood.hour_ticks(get(s,key)); }
     boolean flag(String key) { return Boolean.TRUE.equals(fields.get(key)); }
     boolean enabled(Scare s) { return Boolean.TRUE.equals(fields.get(s.path("enabled"))); }
     String sample(Scare s,String key) {

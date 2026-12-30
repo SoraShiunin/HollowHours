@@ -1,4 +1,4 @@
-# HollowHours 1.2.1 • Story commands
+# HollowHours 2.2.0 • Story commands
 
 Use an online player's exact name in place of Alex. Operators have `scares.force` by default. Tab completes actions, players, story IDs and stage numbers. Omit the slash at the console.
 
@@ -16,7 +16,7 @@ Ten Endermen hold Alex's head. When they burst into crying obsidian fragments, a
 
 ## Play a saved sequence
 
-Stand by an empty bed with air above both halves, a solid floor nearby and space for a sign. Run these commands one at a time, letting each scene finish.
+Stand by an empty bed with room above both halves, a solid floor nearby and space for a sign. Run these commands one at a time, letting each scene finish.
 
 ```text
 /scare story status Alex
@@ -55,6 +55,52 @@ Each row runs from left to right. The number in the column heading is the stage 
 | `price_of_greed` | Ore screams (10) | Second pickaxe (25) | Bleeding ore (50) | Rising souls (75) | “How many more?” (100) | Spectral miners (150) |
 | `silent_forest` | Skull fox | Herd turns | Birch Walker | Abandoned camp | Several watchers | Synchronized turn |
 | `gift` | Bone | Skeleton skull | Your head and Darkness | Meowing | Named cat | — |
+
+## Seeing the new displays
+
+- Try `/scare story force Alex passenger 2` on a flat, dry floor. The wet steps leave a trail of cracking ice.
+- Try `/scare story force Alex silent_forest 6` near three visible tree trunks with space beside them. Watch the figures turn together.
+- Try `/scare story force Alex descent 3` beneath a flat cave roof. The crawling figure folds its legs before dropping. In an Ice Caves biome its legs and landing effect change.
+- Use `/scare force Alex scarecrow` in an open field. Look away and back to see it move.
+
+The scene previews leave the saved story alone. Block displays are visual props. The Last Torch still affects real torches.
+
+## Moving Birch Walkers
+
+These are standalone encounters. You can play them in any order, including before or after Silent Forest stage 6. Replace `Alex` with an online player. Look level across a clearing with three blocks of headroom and room for the Walkers to cross or approach. The commands bypass the usual nighttime and nearby tree checks.
+
+| Command | What to do |
+| --- | --- |
+| `/scare force Alex the_breakaway` | Look at the middle figure. For a slower start, keep your crosshair to one side. |
+| `/scare force Alex the_procession` | Stand still and watch the heads as the line crosses your view. |
+| `/scare force Alex borrowed_stride` | Walk two or three blocks sideways or backward, stop and wait. |
+| `/scare force Alex the_fold` | Keep the figure in sight, even when it disappears below eye level. |
+| `/scare force Alex the_split` | Keep your eyes on the centre of the group as the figures separate. |
+
+Moving right into a figure or blocking its path ends the encounter early. The figures never place real blocks. Their settings live under `scares` in [config.yml](src/main/resources/config.yml). Older installations use the bundled defaults for missing entries.
+
+## Ten humanoid encounters
+
+These ten standalone encounters can play in any order. The commands leave story progress and cooldowns alone. Face straight across level ground with about ten blocks ahead and two clear blocks on either side. Give the Marionette, Chimney Man, Antlered Guest and Negative **four blocks of headroom**. The other six need **three**.
+
+Grass, flowers and ferns can stay in place. The figures walk on carpet and snow layers above firm ground. For two to seven layers of snow, allow an extra block overhead. Eight layers count as a full floor block. Avoid powder snow, water, hazards and solid obstacles along the route. Walking within 1.2 blocks of a figure or blocking its path ends the scene early.
+
+| Command | What to try |
+|---|---|
+| `/scare force Alex bell_keeper` | Listen for three tolls, each lower than the last. Watch the slits in the bell at the third strike. |
+| `/scare force Alex lantern_bearer` | When the lantern settles above the collar, hold sneak to make the flame go out a little earlier. Keep watching the glass. |
+| `/scare force Alex the_marionette` | Jump while the puppet is still hanging. Watch it bob in response, then follow the strings as they snap. |
+| `/scare force Alex the_seamstress` | Crouch and watch her shoulders lower. Follow the upper pair of hands and listen for the second cut. |
+| `/scare force Alex snow_widow` | Keep your crosshair on the veil to make her draw it back sooner. |
+| `/scare force Alex the_moult` | Keep the empty skin in view. Hold sneak as the creature walks away from it to bring on the head twitch sooner. |
+| `/scare force Alex the_diver` | Try dry ground. Watch for the gloves first, then look through the helmet’s glass after the heavy footsteps. |
+| `/scare force Alex chimney_man` | Follow the sections of the neck as they extend. Watch where the fire reappears when the chest goes dark. |
+| `/scare force Alex antlered_guest` | Crouch while the skull dips to return the bow. The visitor holds the pose a little longer before charging. |
+| `/scare force Alex the_negative` | Jump, crouch or turn your head during the first two seconds. Watch the figure copy you three ticks later, then stand still. |
+
+All ten can appear naturally in the Overworld at night or when the light level at your feet is 5 or less. Two can also appear in bright daylight there. The Snow Widow needs a local temperature below 0.15 or snow at your feet. The Diver needs a storm. Forced previews skip the dimension, light and weather checks. They still need a clear route.
+
+Each figure has its own `enabled` and `volume` settings under `scares` in [config.yml](src/main/resources/config.yml). Older configurations keep their saved values. Missing entries default to enabled at volume `1.0`.
 
 ## Natural progression
 

@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>net.safirey</groupId>
   <artifactId>HollowHours</artifactId>
-  <version>1.2.1</version>
+  <version>2.2.0</version>
   <licenses>
     <license>
       <name>MIT License</name>
@@ -14,6 +14,7 @@
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>25</maven.compiler.release>
+    <chicory.version>1.7.5</chicory.version>
   </properties>
   <repositories>
     <repository>
@@ -26,8 +27,12 @@
   <dependencies>
     <dependency>
       <groupId>org.spigotmc</groupId><artifactId>spigot-api</artifactId>
-      <version>26.3-R0.1-20261208.093510-12</version>
+      <version>26.4.1-R0.1-20261228.025948-4</version>
       <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.dylibso.chicory</groupId><artifactId>runtime</artifactId>
+      <version>${chicory.version}</version>
     </dependency>
   </dependencies>
   <build>
@@ -43,12 +48,52 @@
     </resources>
     <plugins>
       <plugin>
+        <groupId>org.codehaus.mojo</groupId><artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.0</version>
+        <executions>
+          <execution>
+            <id>compile-blood-and-bind</id><phase>generate-sources</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <executable>${java.home}/bin/java</executable>
+              <arguments><argument>tools/Bind.java</argument></arguments>
+              <sourceRoot>${project.build.directory}/generated-sources/blood</sourceRoot>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId>
         <version>3.14.1</version>
+        <configuration><parameters>true</parameters></configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-jar-plugin</artifactId>
         <version>3.4.2</version>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId>
+        <version>3.6.2</version>
+        <executions><execution>
+          <phase>package</phase><goals><goal>shade</goal></goals>
+          <configuration>
+            <createDependencyReducedPom>false</createDependencyReducedPom>
+            <relocations><relocation>
+              <pattern>com.dylibso.chicory</pattern>
+              <shadedPattern>net.safirey.hollowhours.internal.chicory</shadedPattern>
+            </relocation></relocations>
+            <filters>
+              <filter>
+                <artifact>com.dylibso.chicory:*</artifact>
+                <excludes>
+                  <exclude>META-INF/MANIFEST.MF</exclude>
+                  <exclude>module-info.class</exclude>
+                  <exclude>META-INF/versions/*/module-info.class</exclude>
+                </excludes>
+              </filter>
+            </filters>
+          </configuration>
+        </execution></executions>
       </plugin>
     </plugins>
   </build>

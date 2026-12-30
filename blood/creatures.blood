@@ -1,0 +1,280 @@
+namespace hollow
+
+// Creature programs use Bukkit's observations, never entity handles.
+// Natural eligibility is independent of whether the physical site is safe.
+@export("creature_wither")
+pub fn creature_wither(forced: bool, height: f64, light: i32, ceiling: f64, maximum_light: f64) -> bool {
+    forced || (height < ceiling && light.to_f64() <= maximum_light)
+}
+
+@export("creature_miner_site")
+pub fn creature_miner_site(forced: bool, tunnel: bool) -> bool {
+    forced || tunnel
+}
+
+@export("creature_miner_scan")
+pub fn creature_miner_scan(tick: i32) -> bool {
+    tick % 10 == 0
+}
+
+// Shared exclusion rules prevent overlapping scenes from stealing an animal.
+@export("creature_animal")
+pub fn creature_animal(valid: bool, ai: bool, riding: bool, frozen: bool, actor: bool, distance_sq: f64, radius: f64, wolf_scene: bool, calm: bool, owned: bool) -> bool {
+    if !valid || !ai || riding || frozen || actor || distance_sq > radius * radius { return false }
+    if wolf_scene { owned } else { calm }
+}
+
+// Stop a broken pair, watch the double every tick, turn the herd every other tick.
+@export("creature_turn")
+pub fn creature_turn(tick: i32, pair: bool, present: bool) -> i32 {
+    if pair && !present { return -1 }
+    if pair || tick % 2 == 1 { 1 } else { 0 }
+}
+
+@export("creature_double_site")
+pub fn creature_double_site(visible: bool, distance_sq: f64) -> bool {
+    visible && distance_sq > 1.0
+}
+
+// A named preview bypasses night, never the free-seat requirement.
+@export("creature_board")
+pub fn creature_board(forced: bool, night: bool, normal_boat: bool, seats: i32, passenger: bool) -> i32 {
+    if !forced && !night { return 0 }
+    if normal_boat && seats == 1 && passenger { 1 } else { -1 }
+}
+
+@export("creature_passenger")
+pub fn creature_passenger(tick: i32, player_aboard: bool, drowned_aboard: bool, spotted: bool) -> bool {
+    player_aboard && drowned_aboard && (tick < 6 || !spotted)
+}
+
+// A spider needs a 3x3 clear pad. Keep eyes two blocks apart.
+@export("creature_watcher")
+pub fn creature_watcher(nearest_sq: f64) -> i32 {
+    if nearest_sq < 4.0 { 0 } else { 1 }
+}
+
+@export("creature_flash")
+pub fn creature_flash(eyes: i32, forced: bool) -> i32 {
+    if eyes < 1 { return -1 }
+    if forced { 1 } else { 0 }
+}
+
+// Scarecrow state: previous gaze, requested step vector, and pose number.
+// A continuous look away causes exactly one jump, however long it lasts.
+@export("creature_crow_bounds")
+pub fn creature_crow_bounds(minimum: f64, maximum: f64, approach: f64, mut bounds: [f64]) -> bool {
+    if bounds.len() < 4 { return false }
+    let near = if approach > 0.0 { std.num.max(3.0, minimum - approach) } else { minimum }
+    bounds[0] = near
+    bounds[1] = std.num.max(near, maximum - approach)
+    bounds[2] = 1.56
+    bounds[3] = 0.55
+    true
+}
+
+@export("creature_crow_step")
+pub fn creature_crow_step(mut state: [f64], seen: bool, dx: f64, dy: f64, dz: f64, step: f64) -> i32 {
+    if state.len() < 5 { return -1 }
+    let lost = state[0] > 0.0 && !seen
+    state[0] = if seen { 1.0 } else { 0.0 }
+    if !lost { return 0 }
+    let distance = std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+    if distance <= step + 2.0 || step <= 0.0 { return -1 }
+    let ratio = step / distance
+    state[1] = dx * ratio
+    state[2] = dy * ratio
+    state[3] = dz * ratio
+    state[4] += 1.0
+    1
+}
+
+@export("creature_crow_landing")
+pub fn creature_crow_landing(before_sq: f64, after_sq: f64) -> bool {
+    after_sq < before_sq
+}
+
+// Each row is a material index plus a size and packed transform. Local
+// +Z is the carved face. All pivots share the post's foot as their origin.
+// The pumpkin and hat tip together on each jump, never during a stare.
+@derive(Copy)
+priv struct CrowFrame {
+    yaw: f64
+    sin_yaw: f64
+    cos_yaw: f64
+}
+
+priv fn crow_piece(mut rows: [f64], frame: CrowFrame, index: u64, material: i32,
+                   x: f64, y: f64, z: f64, width: f64, height: f64, depth: f64, roll: f64) {
+    let i = index * 11
+    rows[i] = material.to_f64()
+    display_part(mut rows[i+1..i+11], x * frame.cos_yaw + z * frame.sin_yaw, y,
+                 z * frame.cos_yaw - x * frame.sin_yaw, width, height, depth, frame.yaw, 0.0, roll)
+}
+
+@export("creature_crow_pose")
+pub fn creature_crow_pose(yaw_degrees: f64, jumps: i32, cramped: bool, mut rows: [f64]) -> i32 {
+    if rows.len() < 176 { return 0 }
+    let yaw = -yaw_degrees * (std.f64.PI / 180.0)
+    let frame = CrowFrame { yaw, sin_yaw: std.f64.sin(yaw), cos_yaw: std.f64.cos(yaw) }
+    let side = if jumps % 2 == 0 { 1.0 } else { -1.0 }
+    let tilt = side * (0.055 + 0.038 * std.num.min(3, jumps).to_f64())
+    let lean = std.f64.sin(tilt)
+    let lift = std.f64.cos(tilt)
+    // Post, crossbar, coat, frayed straw lining and a deep-red knotted scarf.
+    crow_piece(mut rows, frame, 0, 0, 0.0, 0.67, -0.035, 0.13, 1.34, 0.13, 0.0)
+    let span = if cramped { 0.73 } else { 2.03 }
+    crow_piece(mut rows, frame, 1, 0, 0.0, 1.21, -0.032, span, 0.075, 0.075, 0.036)
+    crow_piece(mut rows, frame, 2, 1, 0.0, 1.01, 0.0, 0.49, 0.58, 0.335, -0.025)
+    crow_piece(mut rows, frame, 3, 2, -0.123, 0.695, 0.0, 0.197, 0.175, 0.29, -0.16)
+    crow_piece(mut rows, frame, 4, 2, 0.12, 0.72, 0.004, 0.19, 0.135, 0.26, 0.28)
+    crow_piece(mut rows, frame, 5, 3, 0.0, 1.296, 0.01, 0.526, 0.112, 0.389, 0.04)
+    crow_piece(mut rows, frame, 6, 3, 0.168, 1.09, 0.201, 0.10, 0.374, 0.047, 0.14)
+    crow_piece(mut rows, frame, 7, 3, 0.269, 1.19, 0.195, 0.092, 0.249, 0.052, 0.53)
+    if cramped {
+        // Beside a wall the elbows drop. Keep the entire silhouette in the
+        // central block at every yaw, including during the bedroom turn.
+        crow_piece(mut rows, frame, 8, 1, -0.317, 0.995, -0.02, 0.496, 0.16, 0.19, 1.484)
+        crow_piece(mut rows, frame, 9, 1, 0.317, 0.986, -0.02, 0.501, 0.16, 0.19, -1.484)
+        crow_piece(mut rows, frame, 10, 2, -0.34, 0.702, -0.026, 0.147, 0.114, 0.141, 1.485)
+        crow_piece(mut rows, frame, 11, 2, 0.34, 0.696, -0.026, 0.159, 0.125, 0.143, -1.485)
+        crow_piece(mut rows, frame, 12, 0, -0.36, 0.546, -0.026, 0.235, 0.046, 0.046, 1.47)
+    } else {
+        // Arms droop unevenly. Straw cuffs cinch the sleeves against the branch.
+        crow_piece(mut rows, frame, 8, 1, -0.445, 1.176, -0.02, 0.505, 0.185, 0.211, 0.11)
+        crow_piece(mut rows, frame, 9, 1, 0.445, 1.212, -0.02, 0.508, 0.182, 0.208, -0.047)
+        crow_piece(mut rows, frame, 10, 2, -0.742, 1.164, -0.026, 0.147, 0.114, 0.141, 0.085)
+        crow_piece(mut rows, frame, 11, 2, 0.738, 1.214, -0.026, 0.159, 0.125, 0.143, 0.072)
+        crow_piece(mut rows, frame, 12, 0, -0.941, 1.258, -0.026, 0.2, 0.046, 0.046, -0.97)
+    }
+    // Carved pumpkin, wide weathered brim and crown, all on the same joint.
+    crow_piece(mut rows, frame, 13, 4, 0.0, 1.554, 0.026, 0.514, 0.472, 0.508, tilt)
+    let brim = if cramped { 0.6 } else { 0.826 }
+    crow_piece(mut rows, frame, 14, 5, -0.242 * lean, 1.554 + 0.242 * lift, 0.026, brim, 0.044, brim * 0.93, tilt)
+    crow_piece(mut rows, frame, 15, 5, -0.315 * lean, 1.554 + 0.315 * lift, 0.026, 0.446, 0.122, 0.418, tilt)
+    16
+}
+
+// The fox first chooses a fan of downhill-safe routes, then uses vanilla
+// pathfinding. The server samples actual terrain on these seven rays.
+@export("creature_fox_fan")
+pub fn creature_fox_fan(dx: f64, dz: f64, back_x: f64, back_z: f64, mut headings: [f64]) -> i32 {
+    if headings.len() < 14 { return 0 }
+    let dist_sq = dx * dx + dz * dz
+    let x = if dist_sq < 0.01 { back_x } else { dx / std.f64.sqrt(dist_sq) }
+    let z = if dist_sq < 0.01 { back_z } else { dz / std.f64.sqrt(dist_sq) }
+    for ray in 0..7 {
+        let arc = match ray {
+            0 => 0.0
+            1 => 0.45
+            2 => -0.45
+            3 => 0.95
+            4 => -0.95
+            5 => 1.35
+            _ => -1.35
+        }
+        let c = std.f64.cos(arc)
+        let s = std.f64.sin(arc)
+        headings[ray * 2] = x * c + z * s
+        headings[ray * 2 + 1] = z * c - x * s
+    }
+    12
+}
+
+@export("creature_fox_route")
+pub fn creature_fox_route(lengths: [i32]) -> i32 {
+    if lengths.len() != 7 { return -1 }
+    let longest: i32 = 3
+    let best: i32 = -1
+    for i in 0..lengths.len() {
+        if lengths[i] > longest {
+            best = i.to_i32()
+            longest = lengths[i]
+        }
+    }
+    best
+}
+
+// Fox state: first running tick (zero means watching), occlusion count,
+// consecutive blocked probes. Probe at 5 Hz, including the instant it bolts.
+@export("creature_fox_tick")
+pub fn creature_fox_tick(tick: i32, watch: i32, run_ticks: i32, threat: bool, mut state: [i32]) -> i32 {
+    if state.len() < 3 || tick < 1 { return -1 }
+    if state[0] == 0 {
+        if !threat { return if tick < watch { 1 } else { -1 } }
+        state[0] = tick
+        return 2
+    }
+    let elapsed = tick - state[0]
+    if elapsed >= run_ticks { return -1 }
+    if elapsed % 4 == 0 { 3 } else { 0 }
+}
+
+@export("creature_fox_probe")
+pub fn creature_fox_probe(tick: i32, visible: bool, movement_sq: f64, mut state: [i32]) -> i32 {
+    if state.len() < 3 { return 0 }
+    state[1] = if visible { 0 } else { state[1] + 1 }
+    state[2] = if tick > state[0] && movement_sq < 0.03 { state[2] + 1 } else { 0 }
+    if state[1] >= 2 || state[2] > 9 { return 0 }
+    if state[2] < 2 { 1 } else { 2 }
+}
+
+@export("creature_fox_velocity")
+pub fn creature_fox_velocity(dx: f64, dz: f64, speed: f64, mut motion: [f64]) -> bool {
+    if motion.len() < 4 { return false }
+    let length = std.f64.sqrt(dx * dx + dz * dz)
+    if length < 0.001 { return false }
+    let impulse = std.num.min(0.85, speed * 0.3)
+    motion[0] = dx / length
+    motion[1] = dz / length
+    motion[2] = motion[0] * impulse
+    motion[3] = motion[1] * impulse
+    true
+}
+
+@export("creature_fox_lift")
+pub fn creature_fox_lift(clear: bool, grounded: bool, vertical: f64) -> f64 {
+    if !clear && grounded { 0.43 } else { vertical }
+}
+
+test "creatures: one scarecrow jump per glance and no jump into the player" {
+    let pose: Vec<f64> = [1.0, 0.0, 0.0, 0.0, 0.0]
+    assert creature_crow_step(mut pose, false, 12.0, 0.0, 0.0, 4.0) == 1
+    assert pose[1] == 4.0
+    assert creature_crow_step(mut pose, false, 8.0, 0.0, 0.0, 4.0) == 0
+    assert creature_crow_step(mut pose, true, 6.0, 0.0, 0.0, 4.0) == 0
+    assert creature_crow_step(mut pose, false, 6.0, 0.0, 0.0, 4.0) == -1
+}
+
+test "creatures: fox chooses longest safe route and vanishes after two missed probes" {
+    let state: Vec<i32> = [0, 0, 0]
+    assert creature_fox_route([2, 4, 6, 6, 1, 0, 0]) == 2
+    assert creature_fox_tick(10, 60, 30, true, mut state) == 2
+    assert creature_fox_probe(10, false, 0.0, mut state) == 1
+    assert creature_fox_tick(14, 60, 30, false, mut state) == 3
+    assert creature_fox_probe(14, false, 0.5, mut state) == 0
+}
+
+test "creatures: all sixteen rig pieces have full transforms and turn with the face" {
+    let pose = Vec.filled<f64>(176, 0.0)
+    assert creature_crow_pose(90.0, 3, false, mut pose) == 16
+    for part in 0..16 {
+        let i = part * 11
+        assert pose[i] >= 0.0 && pose[i] < 6.0
+        assert pose[i+1] > 0.0 && pose[i+2] > 0.0 && pose[i+3] > 0.0
+        let (_, top, _) = display_point(pose[i+1..i+11], 0.5, 1.0, 0.5)
+        assert top <= 2.0
+    }
+    let (face, _, _) = display_point(pose[144..154], 0.5, 0.5, 0.5)
+    assert face < 0.0
+    assert pose[153] == pose[164] && pose[164] == pose[175]
+    assert creature_crow_pose(0.0, 3, true, mut pose) == 16
+    for part in 0..16 {
+        let i = part * 11
+        for corner in 0..8 {
+            let (x, _, z) = display_point(pose[i+1..i+11], (corner & 1).to_f64(),
+                                         ((corner / 2) & 1).to_f64(), (corner / 4).to_f64())
+            assert x * x + z * z <= 0.25
+        }
+    }
+}

@@ -1,0 +1,413 @@
+namespace hollow
+
+// The two forest stories, plus the same encounters out of sequence. Route IDs
+// are consumed by the Java world adapter. No Bukkit entities cross the boundary.
+priv const WOOD_BIRCH: i32 = 1
+priv const WOOD_LOST: i32 = 2
+priv const WOOD_CAMP: i32 = 3
+priv const WOOD_CHILD: i32 = 4
+priv const WOOD_SMALL_CAMP: i32 = 5
+priv const WOOD_RETURN: i32 = 6
+priv const WOOD_ASK: i32 = 7
+priv const WOOD_FOUND: i32 = 8
+priv const WOOD_FOLLOWED: i32 = 9
+priv const WOOD_CRY: i32 = 10
+priv const WOOD_REVEAL: i32 = 11
+priv const WOOD_BASE: i32 = 12
+priv const WOOD_FOX: i32 = 13
+priv const WOOD_HERD: i32 = 14
+priv const WOOD_WATCHERS: i32 = 15
+priv const WOOD_TURN: i32 = 16
+
+@export("wood_scene")
+pub fn wood_scene(story: i32, stage: i32, scare: i32, forced: bool, environment: i32, response: i32) -> i32 {
+    // Environment bits track the Overworld and nighttime independently.
+    if !forced && (environment & 1) == 0 { return 0 }
+    let awake = forced || (environment & 2) != 0
+    match story {
+        -1 => {
+            if !awake { return 0 }
+            match scare {
+                22 => WOOD_BIRCH,
+                23 => WOOD_CAMP,
+                24 => WOOD_LOST,
+                _ => 0
+            }
+        },
+        2 => {
+            if stage <= 3 && !awake { return 0 }
+            match stage {
+                1 => WOOD_CHILD,
+                2 => WOOD_SMALL_CAMP,
+                3 => WOOD_RETURN,
+                4 => match response {
+                    1 => WOOD_FOUND,
+                    2 => WOOD_FOLLOWED,
+                    _ => WOOD_ASK
+                },
+                5 => WOOD_CRY,
+                6 => WOOD_REVEAL,
+                _ => 0
+            }
+        },
+        9 => {
+            if stage >= 3 && !awake { return 0 }
+            match stage {
+                1 => if forced { WOOD_BASE } else { WOOD_FOX },
+                2 => WOOD_HERD,
+                3 => WOOD_BASE,
+                4 => WOOD_BASE,
+                5 => WOOD_WATCHERS,
+                6 => WOOD_TURN,
+                _ => 0
+            }
+        },
+        _ => 0
+    }
+}
+
+// One search plan for the whole terrain probe. Header is first/last distance,
+// clearance, sight point, minimum view cosine, log radius, separation squared,
+// minimum/maximum actors, ground tolerance. Then horizontal ray pairs in order.
+@export("wood_scan")
+pub fn wood_scan(route: i32, yaw: f64, forced: bool, mut out: [f64]) -> i32 {
+    let circle = route == WOOD_TURN || route == WOOD_WATCHERS
+    let tree_check = route == WOOD_FOX
+    let bedside = route == WOOD_CRY || route == WOOD_REVEAL
+    let count: u64 = if circle { 33 } else if tree_check { 16 } else if bedside { 4 }
+                     else if route == WOOD_HERD { 1 } else { 31 }
+    if out.len() < 10 + count * 2 { return 0 }
+    out[0] = if circle { 5.0 } else if tree_check { 1.0 } else { 6.0 }
+    out[1] = if tree_check || route == WOOD_HERD { 12.0 } else if bedside { 7.0 } else { 16.0 }
+    out[2] = if circle || route == WOOD_BIRCH { 3.0 } else { 2.0 }
+    out[3] = if circle { 2.1 } else if bedside { 0.9 } else { 1.0 }
+    out[4] = if circle { 0.56 } else { 0.74 }
+    out[5] = if circle && !forced { 2.0 } else { 0.0 }
+    out[6] = if bedside { 0.64 } else { 6.25 }
+    out[7] = 3.0
+    out[8] = 5.0
+    out[9] = 2.0
+    if bedside {
+        // Try the same four neighbouring cells regardless of the player's yaw.
+        out[10] = 1.0
+        out[11] = 0.0
+        out[12] = -1.0
+        out[13] = 0.0
+        out[14] = 0.0
+        out[15] = 1.0
+        out[16] = 0.0
+        out[17] = -1.0
+        return count.to_i32()
+    }
+    let step = if circle { 0.048 } else { 0.034 }
+    for i in 0..count {
+        let rank = ((i + 1) / 2).to_f64()
+        let offset = if tree_check { i.to_f64() * std.f64.PI / 8.0 }
+                     else if i % 2 == 0 { rank * step } else { -rank * step }
+        let (x, z) = std.f64.sin_cos(offset - yaw * std.f64.PI / 180.0)
+        out[10 + 2*i] = x
+        out[11 + 2*i] = z
+    }
+    count.to_i32()
+}
+
+// A three-cell route around a trunk. Prefer the same side as the old stalker,
+// then reflect across the ray. Both routes hide behind the same back cell.
+@export("wood_paths")
+pub fn wood_paths(x: f64, z: f64, mut out: [i32]) -> i32 {
+    if out.len() < 12 { return 0 }
+    let along_x = std.f64.abs(x) > std.f64.abs(z)
+    let back_x: i32 = if !along_x { 0 } else if x < 0.0 { -1 } else { 1 }
+    let back_z: i32 = if along_x { 0 } else if z < 0.0 { -1 } else { 1 }
+    for side in 0..2 {
+        let sign: i32 = if side == 0 { 1 } else { -1 }
+        let k = side * 6
+        out[k] = -back_z * sign
+        out[k+1] = back_x * sign
+        out[k+2] = out[k] + back_x
+        out[k+3] = out[k+1] + back_z
+        out[k+4] = back_x
+        out[k+5] = back_z
+    }
+    2
+}
+
+// Each frame contains the lifetime, sound pitch, distance along the current
+// leg, signed gait and interpolation. The second leg starts at the corner.
+// 1 stare, 2 stare + cry, 3/4 first leg, 5/6 second leg (even = step), 7 reveal.
+@export("wood_walk")
+pub fn wood_walk(route: i32, tick: i32, mut out: [f64]) -> i32 {
+    if out.len() < 5 || tick < 0 { return 0 }
+    let birch = route == WOOD_BIRCH
+    let wait: i32 = if birch { 42 } else { 52 }
+    let stride: i32 = if birch { 13 } else { 5 }
+    let hide = wait + stride * 2
+    let reveal = route == WOOD_LOST
+    out[0] = (hide + if reveal { 34 } else { 2 }).to_f64()
+    out[1] = if birch { 0.6 } else if tick == 0 { 1.55 } else { 1.3 }
+    out[2] = 0.0
+    out[3] = 0.0
+    out[4] = if tick == 0 { 0.0 } else if tick <= wait { 3.0 } else { 1.0 }
+    if tick <= wait {
+        if tick == 0 || (!birch && tick == 29) { return 2 }
+        if birch && tick % 3 != 0 { return 0 }
+        return 1
+    }
+    if tick <= hide {
+        let second = tick > wait + stride
+        let step = (tick - wait - 1) % stride + 1
+        let fraction = step.to_f64() / stride.to_f64()
+        out[1] = if birch { 0.6 } else { 1.5 }
+        out[2] = fraction
+        out[3] = 4.0 * fraction * (1.0 - fraction) * if second { -1.0 } else { 1.0 }
+        let leg: i32 = if second { 5 } else { 3 }
+        return if step == 1 { leg + 1 } else { leg }
+    }
+    if reveal && tick == hide + 4 {
+        out[1] = 0.7
+        return 7
+    }
+    0
+}
+
+// Display rows use block units, a centred pivot and a +Z front. The first
+// four values are the material slot and full size. The remaining seven form
+// scratch for the local pose, then hold the world-aligned display transform.
+priv fn wood_box(mut out: [f64], row: u64, palette: f64, x: f64, y: f64, z: f64,
+                 sx: f64, sy: f64, sz: f64, pitch: f64, roll: f64) {
+    let k = row * 11
+    out[k] = palette
+    out[k+1] = sx
+    out[k+2] = sy
+    out[k+3] = sz
+    out[k+4] = x
+    out[k+5] = y
+    out[k+6] = z
+    out[k+7] = pitch
+    out[k+8] = roll
+}
+
+priv fn wood_rig(mut out: [f64], count: u64, dx: f64, dz: f64, yaw: f64) -> i32 {
+    let (s, c) = std.f64.sin_cos(yaw)
+    for i in 0..count {
+        let k = 11 * i
+        let x = out[k+4]
+        let z = out[k+6]
+        let y = out[k+5]
+        let pitch = out[k+7]
+        let roll = out[k+8]
+        let w = out[k+1]
+        let h = out[k+2]
+        let d = out[k+3]
+        if !pose_frame(dx + x*c + z*s, y, dz - x*s + z*c, w, h, d,
+                       yaw, pitch, roll, mut out[k+4..k+11]) { return 0 }
+    }
+    count.to_i32()
+}
+
+// Birch Walker. All twelve cuboids fit in a one-block-wide, three-block-tall
+// gap. Hips and shoulders stay fixed while the limbs swing in opposing pairs.
+// The recessed black face and two bright knots are visible only from the front.
+@export("wood_walker")
+pub fn wood_walker(dx: f64, dz: f64, facing_x: f64, facing_z: f64, step: f64,
+                   from_yaw: f64, turn: f64, mut out: [f64]) -> i32 {
+    if out.len() < 132 { return 0 }
+    let yaw = std.f64.atan2(facing_x, facing_z)
+    if turn < 1.0 {
+        // Sweep every part around the same pivot. Interpolating directly
+        // through a half-turn would fold the limbs together at the midpoint.
+        let start = -from_yaw * std.f64.PI / 180.0
+        let (x, z) = std.f64.sin_cos(yaw - start)
+        let arc = std.f64.atan2(x, z)
+        let phase = if arc < 0.0 { arc + 2.0 * std.f64.PI } else { arc }
+        yaw = start + phase * turn
+    }
+    let gait = std.f64.clamp(step, -1.0, 1.0)
+    let (foot, reach) = std.f64.sin_cos(0.27 * gait)
+    let (hand, drop) = std.f64.sin_cos(0.21 * gait)
+    let hip = 1.24 * reach + 0.074 * std.f64.abs(foot)
+    let shoulder = hip + 0.86
+    let mask = hip + 1.245
+    wood_box(mut out, 0, 0.0, 0.0, hip+0.45, 0.0, 0.34, 1.0, 0.27, 0.0, 0.0)
+    wood_box(mut out, 1, 1.0, 0.0, shoulder, 0.0, 0.61, 0.15, 0.24, 0.0, 0.0)
+    wood_box(mut out, 2, 0.0, 0.0, mask, 0.028, 0.45, 0.56, 0.40, 0.0, 0.0)
+    wood_box(mut out, 3, 2.0, 0.0, mask-0.012, 0.23, 0.325, 0.32, 0.022, 0.0, 0.0)
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        let row = 4 + 4*i
+        wood_box(mut out, row, 0.0, side*0.115, hip-0.62*reach, -side*0.62*foot,
+                 0.115, 1.24, 0.148, side*0.27*gait, 0.0)
+        wood_box(mut out, row+1, 1.0, side*0.28, shoulder-0.695*drop, side*0.695*hand,
+                 0.105, 1.39, 0.115, -side*0.21*gait, 0.0)
+        wood_box(mut out, row+2, 3.0, side*0.087, mask+0.038, 0.244,
+                 0.055, 0.065, 0.018, 0.0, 0.0)
+        wood_box(mut out, row+3, 1.0, side*0.196, mask+0.316, -0.02,
+                 0.075, 0.273, 0.084, 0.0, -side*0.46)
+    }
+    wood_rig(mut out, 12, dx, dz, yaw)
+}
+
+// Camp clearance includes the sleeping roll and the fire. Story camps are
+// slightly closer. A bad return site can be rebuilt nearby, a distant one waits.
+@export("wood_site")
+pub fn wood_site(route: i32, forced: bool, distance_sq: f64, mut out: [f64]) -> i32 {
+    if out.len() < 7 { return 0 }
+    let small = route != WOOD_CAMP
+    out[0] = if small { 6.0 } else { 7.0 }
+    out[1] = if small { 13.0 } else { 14.0 }
+    out[2] = 2.0
+    out[3] = if forced { 0.0 } else { 5.0 }
+    out[4] = 0.8
+    out[5] = 0.4
+    out[6] = 300.0
+    if route != WOOD_RETURN || forced || distance_sq < 0.0 { return 1 }
+    if distance_sq > 576.0 { return 0 }
+    2
+}
+
+// An on-edge folded blanket and a pair of sticks beside the hearth give the
+// empty spot a lived-in silhouette. The small version is sized to the child.
+@export("wood_bedroll")
+pub fn wood_bedroll(small: bool, mut out: [f64]) -> i32 {
+    if out.len() < 66 { return 0 }
+    let length = if small { 1.25 } else { 2.0 }
+    let width = if small { 0.79 } else { 0.98 }
+    wood_box(mut out, 0, 4.0, 0.5, 0.135, length*0.5, width-0.08, 0.27, length-0.06, 0.0, 0.0)
+    wood_box(mut out, 1, 5.0, 0.5, 0.41, length*0.5, width, 0.28, length, 0.0, 0.0)
+    wood_box(mut out, 2, 6.0, 0.5, 0.60, 0.25, width-0.12, 0.1, 0.42, 0.0, 0.0)
+    wood_box(mut out, 3, 7.0, 0.5, 0.576, length-0.18, width+0.012, 0.072, 0.28, 0.0, 0.0)
+    wood_box(mut out, 4, 1.0, 2.42, 0.084, 1.34, 0.8, 0.168, 0.177, 0.0, 0.0)
+    wood_box(mut out, 5, 0.0, 2.47, 0.083, 1.54, 0.77, 0.166, 0.167, 0.0, 0.0)
+    wood_rig(mut out, 6, 0.0, 0.0, 0.0)
+}
+
+// Camp state stores extinguish tick (0 means lit), fleeing footstep offsets
+// in blocks. Bit mask: smoke 1, crackle 2, douse 4, steps 8, look 16, call 32.
+// A negative action ends the scene. Delayed audio never loads a new chunk.
+@export("wood_fire")
+pub fn wood_fire(tick: i32, distance_sq: f64, yaw: f64, visitor: bool, mut state: [f64]) -> i32 {
+    if state.len() < 3 || tick <= 0 { return -1 }
+    let cues: i32 = 0
+    if state[0] == 0.0 {
+        if tick % 5 == 1 { cues += 1 }
+        if tick % 30 == 1 { cues += 2 }
+        if distance_sq <= 25.0 {
+            state[0] = tick.to_f64()
+            cues += 4
+        }
+    } else {
+        let elapsed = tick - state[0].to_i32()
+        if elapsed >= 42 { return -1 }
+        if elapsed > 0 && elapsed <= 32 && elapsed % 4 == 0 {
+            let (x, z) = std.f64.sin_cos(0.6 - yaw * std.f64.PI / 180.0)
+            state[1] = x * elapsed.to_f64() * 0.34
+            state[2] = z * elapsed.to_f64() * 0.34
+            cues += 8
+        }
+    }
+    if visitor && tick % 3 == 0 { cues += 16 }
+    if visitor && tick == 12 { cues += 32 }
+    cues
+}
+
+// Block-centre separation accepts either half of the same bed on wake-up.
+@export("wood_pillow")
+pub fn wood_pillow(route: i32, forced: bool, sky: i32, wake_sq: f64) -> bool {
+    if route == WOOD_CRY { return forced || sky < 15 }
+    route == WOOD_REVEAL && wake_sq <= 1.1
+}
+
+// The underside cry fades into the pillow. The next encounter turns early
+// for a player who fled, and leaves a smaller shadow for an investigator.
+// Output is lifetime and pitch. 1 cry, 2 greet, 3 follow, 4 adult, 5 baby.
+@export("wood_bedside")
+pub fn wood_bedside(route: i32, response: i32, tick: i32, mut out: [f64]) -> i32 {
+    if out.len() < 2 { return 0 }
+    if route == WOOD_CRY {
+        out[0] = 72.0
+        if tick == 0 || tick == 19 || tick == 45 || tick == 60 {
+            out[1] = 1.85 - tick.to_f64()*0.008
+            return 1
+        }
+        return 0
+    }
+    let change: i32 = if response == 2 { 16 } else { 42 }
+    out[0] = (change + 42).to_f64()
+    if tick == 0 {
+        out[1] = 1.9
+        return 2
+    }
+    if tick < change { return 3 }
+    if tick == change {
+        out[1] = if response == 1 { 1.7 } else { 0.72 }
+        return if response == 1 { 5 } else { 4 }
+    }
+    0
+}
+
+// Silent Forest. Output is lifetime, selected sound source, the finale's
+// rear offset, turn fraction and client interpolation duration.
+// 1 fox, 2 step, 4 break, 8 track, 16 splinter, 32 echo behind the player.
+@export("wood_chorus")
+pub fn wood_chorus(route: i32, response: i32, origin_sq: f64, count: i32, tick: i32, mut out: [f64]) -> i32 {
+    if out.len() < 5 || count < 1 { return 0 }
+    let returned = origin_sq >= 0.0 && origin_sq < 2304.0
+    let turn: i32 = if response == 2 { 15 } else if returned { 24 } else { 38 }
+    let finale = route == WOOD_TURN
+    out[0] = if finale { (turn + 32).to_f64() } else { 96.0 }
+    if tick == 0 { return if returned { 1 } else { 0 } }
+    if !finale {
+        if tick % 20 != 0 { return 0 }
+        out[1] = ((tick / 20) % count).to_f64()
+        return 2
+    }
+    if tick >= turn && tick < turn+4 {
+        out[3] = (tick - turn + 1).to_f64() * 0.25
+        out[4] = 1.0
+        return if tick == turn { 12 } else { 8 }
+    }
+    if tick == turn + 32 {
+        out[2] = -1.7
+        return if response == 1 { 48 } else { 16 }
+    }
+    if tick > turn && (tick - turn) % 4 == 0 {
+        out[3] = 1.0
+        out[4] = 4.0
+        return 8
+    }
+    0
+}
+
+test "woodland branches, approach and reveal" {
+    assert wood_scene(-1, 0, 22, false, 1, 0) == 0
+    assert wood_scene(-1, 0, 22, true, 0, 0) == WOOD_BIRCH
+    assert wood_scene(2, 4, 14, false, 1, 2) == WOOD_FOLLOWED
+    assert wood_scene(9, 6, 22, false, 3, 1) == WOOD_TURN
+    let data: Vec<f64> = Vec.filled(132, 0.0)
+    assert wood_scan(WOOD_REVEAL, 65.0, false, mut data) == 4
+    assert data[10] == 1.0 && data[17] == -1.0 && data[1] == 7.0
+    assert wood_scan(WOOD_HERD, 0.0, false, mut data) == 1
+    assert data[1] == 12.0 && data[11] == 1.0
+    assert wood_walk(WOOD_LOST, 66, mut data) == 7
+    assert wood_walk(WOOD_CHILD, 66, mut data) == 0
+    assert wood_walk(WOOD_BIRCH, 43, mut data) == 4
+    assert wood_walk(WOOD_BIRCH, 56, mut data) == 6
+    assert wood_walker(0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, mut data) == 12
+    for row in 0..12 {
+        let k = row * 11
+        assert data[k+1] > 0.0 && data[k+2] > 0.0 && data[k+3] > 0.0
+        assert data[k+5] >= -0.000001 && data[k+5] + data[k+2] < 3.0
+        let norm = 0.0
+        for axis in 7..11 { norm += data[k+axis] * data[k+axis] }
+        assert (norm - 1.0).abs() < 0.000001
+    }
+    assert wood_bedside(WOOD_REVEAL, 1, 42, mut data) == 5
+    assert wood_bedside(WOOD_REVEAL, 2, 16, mut data) == 4
+    assert wood_chorus(WOOD_TURN, 1, 9.0, 5, 24, mut data) == 12
+    assert wood_chorus(WOOD_TURN, 1, 9.0, 5, 56, mut data) == 48
+    let fire: Vec<f64> = [0.0, 0.0, 0.0]
+    assert wood_fire(1, 26.0, 0.0, false, mut fire) == 3
+    assert wood_fire(2, 25.0, 0.0, false, mut fire) == 4
+    assert wood_fire(6, 25.0, 0.0, false, mut fire) == 8
+    assert wood_fire(44, 25.0, 0.0, false, mut fire) == -1
+}

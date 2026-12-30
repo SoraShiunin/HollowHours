@@ -1,0 +1,55 @@
+namespace hollow
+
+@export("hour_night")
+pub fn hour_night(time: i64) -> bool {
+    return time >= 12500 && time <= 23500
+}
+
+// Candidate locations are produced as relative X/Z offsets. The host checks
+// only loaded terrain, light, world borders and line of sight around each one.
+@export("hour_spots")
+pub fn hour_spots(yaw: f64, near: f64, far: f64, visible: bool,
+                  seed: i32, mut offsets: [f64]) -> i32 {
+    if offsets.len() < 74 || seed <= 0 || seed == std.i32.MAX || far < near { return -1 }
+    let spread = if visible { 0.53 } else { 3.141592653589793 }
+    let heading = yaw * -0.017453292519943295
+    let random = seed.to_u64()
+    offsets[0] = if near == far { 0.5 } else { 0.01 }
+    offsets[1] = if visible { 0.78 } else { -1.0 }
+    for i in 0..36 {
+        random = (random * 48271) % 2147483647
+        let angle = heading + (random.to_f64() / 1073741823.5 - 1.0) * spread
+        random = (random * 48271) % 2147483647
+        let radius = near + (far-near) * (random.to_f64() / 2147483647.0)
+        offsets[2 + 2*i] = std.f64.sin(angle) * radius
+        offsets[3 + 2*i] = std.f64.cos(angle) * radius
+    }
+    36
+}
+
+// Blood chooses the ore hit, including an extra glacial layer in Ice Caves.
+// A forced preview uses the same effects but has no real ore to inspect.
+@export("hour_ore")
+pub fn hour_ore(ice: bool, mut effect: [f64]) -> i32 {
+    if effect.len() < 7 { return 0 }
+    effect[0] = 1.3
+    effect[1] = 0.65
+    effect[2] = 45.0
+    effect[3] = 0.32
+    effect[4] = 0.08
+    effect[5] = if ice { 14.0 } else { 0.0 }
+    effect[6] = 0.84
+    1
+}
+
+test "loaded world placement cone follows the player" {
+    let offsets: [f64; 74] = [0.0; 74]
+    assert hour_spots(90.0, 5.0, 8.0, true, 134, mut offsets) == 36
+    for i in 0..36 {
+        let x = offsets[2 + 2*i]
+        let z = offsets[3 + 2*i]
+        let radius2 = x*x + z*z
+        assert radius2 >= 25.0 && radius2 <= 64.0
+        assert x < -4.0
+    }
+}

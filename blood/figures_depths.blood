@@ -1,0 +1,306 @@
+namespace hollow
+
+// A pair of overlapping flats builds a spoked brass rim, then a smaller
+// pair gives the glass its dark inset. The single eye blinks sideways.
+priv fn depth_helmet(mut rows: [f64], v: Vision, head: FigPivot, open: f64) {
+    fig_twist(mut rows, v, head, 4, 13, 0.0, 0.0, 0.0, 0.66, 0.61, 0.60, 0.0)
+    fig_twist(mut rows, v, head, 5, 12, 0.0, 0.302, 0.0, 0.51, 0.094, 0.49, 0.0)
+    for i in 0..2 {
+        let shift = i.to_f64()*0.003
+        let roll = i.to_f64()*std.f64.PI*0.25
+        fig_twist(mut rows, v, head, i+6, 16, 0.0, 0.0, 0.299+shift, 0.436, 0.436, 0.102, roll)
+        fig_twist(mut rows, v, head, i+8, 0, 0.0, 0.0, 0.352+shift, 0.365, 0.365, 0.033, roll)
+    }
+    let light = if open > 0.01 { 28 } else { 0 }
+    let ember = if open > 0.1 { 26 } else { 0 }
+    let follow = 0.054*std.f64.clamp(v.face, -1.0, 1.0)*open
+    fig_twist(mut rows, v, head, 10, light, 0.0, 0.0, 0.375, 0.014+0.306*open, 0.239, 0.017, 0.0)
+    fig_twist(mut rows, v, head, 11, 0, follow, 0.0, 0.388, 0.012+0.146*open, 0.212, 0.016, 0.0)
+    fig_twist(mut rows, v, head, 12, ember, follow, 0.0, 0.401, 0.011+0.045*open, 0.126, 0.014, 0.0)
+}
+
+// Wet gauntlets find the dry floor before the suit rises. Its weighted boots
+// lurch twice and come to a dead stop. The eye opens only during the pause.
+priv fn fig_the_diver(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f64]) -> i32 {
+    let t = v.tick
+    let rise = 0.34*fig_ease(t, 3, 13) + 0.44*fig_ease(t, 17, 15) + 0.22*fig_ease(t, 33, 11)
+    let sink = -2.135*(1.0-rise)
+    let charge = fig_ease(t, 85, 18)
+    let walk = 0.60*fig_ease(t, 47, 13) + 0.60*fig_ease(t, 62, 12) + 2.4*charge
+    let speed = fig_ramp(t, 47, 3) - fig_ramp(t, 71, 3) + fig_ramp(t, 85, 2) - fig_ramp(t, 101, 2)
+    let (slide, lift) = fig_stride(walk, 0.60)
+    let step = slide*speed
+    let lunge = fig_ease(t, 84, 9) - 0.62*fig_ease(t, 103, 9)
+    let bend = 0.08 + 0.30*(fig_ease(t, 10, 12)-fig_ease(t, 27, 16)) + 0.29*lunge
+    let (lean, tall) = std.f64.sin_cos(bend)
+    let hips = sink + 0.99 - 0.049*step*step - 0.08*lunge
+    let sway = -0.061*lift*speed + v.sign*0.058*(fig_ease(t, 6, 8)-fig_ease(t, 16, 10))
+    let collar_y = hips + 0.685*tall
+    let collar_z = walk + 0.685*lean
+    fig_root(mut cue, sway, walk)
+    if t >= 78 && t <= 106 { cue[10] = 1.0 }
+
+    fig_box(mut rows, v, 0, 37, sway, hips+0.34*tall, walk+0.34*lean, 0.68, 0.77, 0.475, 0.0, bend, 0.0)
+    fig_box(mut rows, v, 1, 13, sway, hips+0.03, walk, 0.732, 0.15, 0.526, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 2, 14, sway, collar_y, collar_z, 0.91, 0.175, 0.63, 0.0, bend, 0.0)
+    fig_box(mut rows, v, 3, 12, sway, hips+0.46*tall+0.34*lean, walk+0.46*lean-0.34*tall,
+            0.46, 0.87, 0.29, 0.0, bend, 0.0)
+    fig_box(mut rows, v, 13, 16, sway, hips+0.43*tall-0.24*lean, walk+0.43*lean+0.24*tall,
+            0.23, 0.24, 0.09, 0.0, bend, 0.0)
+    let scan = v.sign*(0.39*fig_ease(t, 21, 12) - 0.39*fig_ease(t, 35, 9))
+    let remaining = v.face-state[0]
+    state[0] += if remaining.abs() < 0.002 { remaining } else { 0.32*remaining }
+    let yaw = scan + 0.68*state[0]*fig_ease(t, 35, 10)
+    let head = fig_pivot(sway, collar_y+0.327*tall, collar_z+0.327*lean, yaw, bend*0.54, 0.0)
+    let eye = fig_ease(t, 76, 5) - fig_ease(t, 111, 4)
+    depth_helmet(mut rows, v, head, eye)
+
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        let row = 14 + i*7
+        let boot_x = side*0.203
+        let boot_y = sink + 0.105 + 0.182*speed*std.num.max(0.0, -side*lift)
+        let boot_z = walk - side*0.30*step
+        let knee_y = (hips+boot_y+0.06)*0.5
+        let knee_z = (walk+boot_z)*0.5 + 0.134 + 0.114*std.num.max(0.0, -side*lift)*speed
+        fig_box(mut rows, v, row, 2, boot_x, boot_y, boot_z+0.052, 0.277, 0.21, 0.426, 0.0, 0.0, 0.0)
+        fig_bone(mut rows, v, row+1, 14, boot_x, boot_y, boot_z, boot_x, knee_y+0.021, knee_z, 0.22, 0.237)
+        fig_bone(mut rows, v, row+2, 35, boot_x, knee_y-0.025, knee_z, sway+side*0.175, hips, walk, 0.257, 0.269)
+
+        let delay = if side == v.sign { 0 } else { 5 }
+        let grip = 1.0-fig_ease(t, 23+delay, 14)
+        let reach = if side == v.sign { lunge } else { 0.0 }
+        let glove_y = collar_y - 0.93 + 0.78*reach + 0.045*step*step
+        let palm = -0.11+0.40*fig_ease(t, delay, 5)-0.165*fig_ease(t, 5+delay, 4)
+        let hand_y = glove_y + (palm-glove_y)*grip
+        let hand_x = sway+side*(0.542+0.12*grip-0.125*reach)
+        let hand_z = walk + (0.18 + 0.26*side*step)*(1.0-grip)*(1.0-reach) + 0.761*grip + 1.065*reach
+        let elbow_x = sway+side*(0.56+0.103*grip)
+        let elbow_y = (collar_y + hand_y)*0.5 + 0.275*grip - 0.19*reach
+        let elbow_z = (collar_z + hand_z)*0.5 - 0.106*(1.0-reach)
+        fig_bone(mut rows, v, row+3, 35, sway+side*0.404, collar_y, collar_z,
+                 elbow_x, elbow_y, elbow_z, 0.24, 0.27)
+        fig_bone(mut rows, v, row+4, 13, elbow_x, elbow_y+0.014, elbow_z,
+                 hand_x, hand_y, hand_z, 0.206, 0.212)
+        fig_box(mut rows, v, row+5, 1, hand_x, hand_y, hand_z, 0.232, 0.226, 0.287, 0.0, 0.0, 0.0)
+        fig_bone(mut rows, v, row+6, 47,
+                 head.x+side*0.30*head.cy, head.y+0.012, head.z-side*0.30*head.sy,
+                 sway+side*0.205, hips+0.805, walk-0.26, 0.086, 0.086)
+    }
+
+    match t {
+        0 => fig_sound(mut cue, 23, 0.52, 0.95),
+        8 => fig_sound(mut cue, 22, 0.63, 0.84),
+        18 => fig_sound(mut cue, 3, 0.63, 0.72),
+        33 => fig_sound(mut cue, 24, 0.61, 0.78),
+        43 => fig_sound(mut cue, 22, 0.76, 0.80),
+        59 => fig_sound(mut cue, 25, 0.66, 0.82),
+        73 => fig_sound(mut cue, 25, 0.61, 0.87),
+        77 => fig_sound(mut cue, 37, 0.59, 0.73),
+        86 => fig_sound(mut cue, 24, 1.09, 0.94),
+        90 => fig_sound(mut cue, 25, 0.82, 0.68),
+        95 => fig_sound(mut cue, 25, 0.71, 0.87),
+        99 => fig_sound(mut cue, 25, 0.86, 0.80),
+        103 => fig_sound(mut cue, 25, 0.51, 1.0),
+        112 => fig_sound(mut cue, 37, 0.81, 0.78),
+        _ => ()
+    }
+    if t <= 44 && t%4 == 0 {
+        fig_fx(mut cue, 7, sway, 0.085, walk+0.30, 7)
+    } else if t == 59 || t == 73 || t == 103 {
+        fig_fx(mut cue, 7, sway, 0.077, walk+0.16, 8)
+    } else if t == 52 || t == 80 || t == 107 {
+        fig_fx(mut cue, 12, sway, head.y-0.22, head.z+0.34, 4)
+    }
+    28
+}
+
+// The soot figure has four nested flue sections. Each section pivots on the
+// last one, so even the violent bend carries the face along a continuous arc.
+priv fn depth_flue(mut rows: [f64], v: Vision, x: f64, y: f64, z: f64,
+                   extend: f64, bow: f64, yaw: f64) -> FigPivot {
+    let cx = x
+    let cy = y
+    let cz = z
+    let length = 0.068 + 0.335*extend
+    for i in 0..4 {
+        let rank = i.to_f64()
+        let arc = match i {
+            0 => 0.94,
+            1 => 1.70,
+            2 => 2.26,
+            _ => 2.54
+        }
+        let angle = 0.045 + bow*arc
+        let (s, c) = std.f64.sin_cos(angle)
+        let kink = if i < 2 { -0.07 } else { 0.085 }
+        let dx = v.sign*kink*extend + 0.077*bow*yaw
+        let span = std.f64.sqrt(length*length - dx*dx)
+        let ny = cy+c*span
+        let nz = cz+s*span
+        let width = 0.245-0.028*rank
+        fig_bone(mut rows, v, i+4, if i%2 == 0 { 4 } else { 47 },
+                 cx, cy, cz, cx+dx, ny, nz, width, width)
+        cx += dx
+        cy = ny
+        cz = nz
+        if i == 0 || i == 2 {
+            fig_box(mut rows, v, 8+i/2, 55, cx, cy, cz, width+0.036, 0.047,
+                    width+0.036, 0.0, angle+0.27*bow, 0.0)
+        }
+    }
+    fig_pivot(cx, cy+0.166, cz, yaw, 0.09+0.19*extend-0.61*bow, 0.0)
+}
+
+priv fn fig_chimney_man(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f64]) -> i32 {
+    let t = v.tick
+    let startle = fig_ease(t, 11, 6) - fig_ease(t, 17, 7)
+    let extend = 0.46*fig_ease(t, 16, 6) + 0.29*fig_ease(t, 24, 5) + 0.25*fig_ease(t, 31, 5) - fig_ease(t, 76, 8)
+    let bow = fig_ease(t, 45, 17) - fig_ease(t, 69, 7)
+    let hunch = fig_ease(t, 80, 8) - fig_ease(t, 89, 11)
+    let lunge = fig_ease(t, 89, 15) - 0.24*fig_ease(t, 106, 8)
+    let first = fig_ease(t, 89, 15)
+    let second = fig_ease(t, 102, 12)
+    let walk = 0.72*first + 0.43*second
+    let hips = 0.975 - 0.155*startle - 0.185*hunch - 0.115*(first-second)
+    let bend = 0.065 + 0.175*bow + 0.49*hunch + 0.41*lunge
+    let (lean, tall) = std.f64.sin_cos(bend)
+    let shoulder_y = hips + 0.64*tall
+    let shoulder_z = walk + 0.64*lean
+    let sway = v.sign*(0.059*bow - 0.065*first + 0.085*second)
+    fig_root(mut cue, sway, walk)
+    if (t >= 16 && t <= 37) || (t >= 68 && t <= 86) || (t >= 90 && t <= 107) {
+        cue[10] = 1.0
+    }
+
+    // A little fire burns behind the broken doors of the rib cage. It goes
+    // black during the recoil, then lights again inside the mouth.
+    let hot = t < 76 || t >= 100
+    let fire = if hot { 46 } else { 0 }
+    fig_box(mut rows, v, 0, 1, sway, hips+0.29*tall, walk+0.29*lean,
+            0.357, 0.805, 0.26, 0.0, bend, 0.0)
+    fig_box(mut rows, v, 1, fire, sway, hips+0.356*tall-0.131*lean, walk+0.356*lean+0.131*tall,
+            0.209, 0.175, 0.022, 0.0, bend, 0.0)
+    fig_box(mut rows, v, 2, 2, sway, hips+0.356*tall-0.15*lean, walk+0.356*lean+0.15*tall,
+            0.063, 0.228, 0.039, 0.0, bend, 0.075*v.sign)
+    fig_box(mut rows, v, 3, 4, sway, shoulder_y, shoulder_z, 0.69, 0.14, 0.253, 0.0, bend, 0.0)
+
+    // The head is a square chimney pot with a projecting lip. Its first
+    // turn follows the player, then it holds that bearing through the bend.
+    if t < 45 || t >= 77 { state[0] = v.face*0.68 }
+    let yaw = state[0] + v.sign*0.41*(fig_ease(t, 4, 8)-fig_ease(t, 21, 7))
+    let head = depth_flue(mut rows, v, sway, shoulder_y, shoulder_z, extend, bow, yaw)
+    fig_twist(mut rows, v, head, 10, 0, 0.0, 0.0, 0.0, 0.368, 0.434, 0.318, 0.0)
+    fig_twist(mut rows, v, head, 11, 2, 0.0, 0.196, 0.0, 0.521, 0.071, 0.412, 0.0)
+    fig_twist(mut rows, v, head, 12, 4, 0.0, 0.271, 0.0, 0.309, 0.106, 0.284, 0.0)
+    let aperture = 0.027 + 0.115*bow + 0.066*lunge
+    fig_twist(mut rows, v, head, 15, if hot { 26 } else { 0 },
+                0.0, -0.111, 0.161, 0.085+0.088*bow, aperture, 0.018, 0.0)
+
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        let ahead = side == v.sign
+        let glint = if hot { 27 } else { 54 }
+        fig_twist(mut rows, v, head, i+13, glint, 0.086*side, 0.062, 0.162,
+                    0.046, 0.096-0.051*startle, 0.018, 0.11*side)
+        let row = 16 + 6*i
+        let planted = if ahead { first } else { second }
+        let raise = 4.0*planted*(1.0-planted)
+        let foot_x = side*0.145
+        let foot_z = if ahead { 1.34*first } else { 0.96*second }
+        let knee_y = 0.53*hips + 0.136*raise
+        let knee_z = 0.5*(foot_z+walk) + 0.07 + 0.215*hunch + 0.161*startle + 0.262*raise
+        let floor_y = 0.209*raise
+        let reach = knee_z-foot_z
+        let drop = knee_y-floor_y
+        let sole = floor_y + 0.057*reach.abs()/std.f64.sqrt(drop*drop+reach*reach)
+        fig_bone(mut rows, v, row, 4, foot_x, sole, foot_z, foot_x, knee_y+0.023, knee_z, 0.103, 0.107)
+        fig_bone(mut rows, v, row+1, 50, foot_x, knee_y-0.011, knee_z, sway+side*0.114,
+                 hips, walk, 0.125, 0.141)
+
+        // Soot-stained split fingers rake the air beneath the face. The
+        // opposite arm throws forward as the leading leg takes its stride.
+        let scrape = if ahead { bow } else { 0.36*bow }
+        let reach_out = if ahead { -0.32*lunge } else { 0.89*lunge }
+        let elbow_x = sway+side*(0.437+0.173*extend+0.062*hunch)
+        let elbow_y = shoulder_y-0.506 + 0.274*scrape
+        let elbow_z = shoulder_z-0.085 + 0.413*scrape + 0.52*reach_out
+        let wrist_x = sway+side*(0.369+0.11*extend)
+        let wrist_y = shoulder_y-0.99 + 0.283*scrape + 0.669*std.num.max(0.0,reach_out) + 0.195*hunch
+        let wrist_z = shoulder_z+0.14 + 0.762*scrape + reach_out
+        fig_bone(mut rows, v, row+2, 47, sway+side*0.30, shoulder_y, shoulder_z,
+                 elbow_x, elbow_y, elbow_z, 0.102, 0.115)
+        fig_bone(mut rows, v, row+3, 0, elbow_x, elbow_y+0.018, elbow_z,
+                 wrist_x, wrist_y, wrist_z, 0.082, 0.096)
+        for j in 0..2 {
+            let digit = if j == 0 { -1.0 } else { 1.0 }
+            let curl = 0.13*scrape + 0.162*std.num.max(0.0,reach_out)
+            fig_bone(mut rows, v, row+4+j, 1,
+                     wrist_x+digit*0.022, wrist_y+0.02, wrist_z,
+                     wrist_x+digit*(0.062+curl*0.36), wrist_y-0.238+curl, wrist_z+0.052+curl,
+                     0.039, 0.052)
+        }
+    }
+
+    match t {
+        0 => fig_sound(mut cue, 26, 0.57, 0.86),
+        16 => fig_sound(mut cue, 44, 0.58, 0.74),
+        24 => fig_sound(mut cue, 3, 0.63, 0.61),
+        31 => fig_sound(mut cue, 3, 0.84, 0.55),
+        46 => fig_sound(mut cue, 43, 0.59, 0.77),
+        62 => fig_sound(mut cue, 36, 0.86, 0.87),
+        77 => fig_sound(mut cue, 6, 0.52, 0.87),
+        84 => fig_sound(mut cue, 37, 0.62, 0.86),
+        100 => fig_sound(mut cue, 5, 0.6, 0.6),
+        104 => fig_sound(mut cue, 28, 0.55, 1.0),
+        114 => fig_sound(mut cue, 41, 0.58, 0.68),
+        _ => ()
+    }
+    if t == 77 || t == 81 || t == 84 {
+        fig_fx(mut cue, 2, head.x, head.y+0.25, head.z, 14)
+    } else if t == 100 || t == 102 {
+        fig_fx(mut cue, 1, head.x, head.y-0.078, head.z+0.21, 4)
+    } else if t%6 == 0 {
+        fig_fx(mut cue, if hot { 2 } else { 3 }, head.x, head.y+0.313, head.z, 2)
+    }
+    28
+}
+
+test "figure copper suit surfaces before opening its eye and rushing" {
+    let state: [f64; 16] = [0.0; 16]
+    let cue: [f64; 12] = [0.0; 12]
+    let rows: [f64; 308] = [0.0; 308]
+    assert fig_the_diver(fig_sample(0), mut state, mut cue, mut rows) == 28
+    let (_, start, _) = display_point(rows[45..55], 0.5, 0.5, 0.5)
+    assert start < 0.0 && rows[110] == 0.0
+    assert fig_the_diver(fig_sample(45), mut state, mut cue, mut rows) == 28
+    let (_, high, _) = display_point(rows[45..55], 0.5, 0.5, 0.5)
+    assert high > 1.9 && rows[110] == 0.0
+    assert fig_the_diver(fig_sample(82), mut state, mut cue, mut rows) == 28
+    let (_, _, before) = display_point(rows[45..55], 0.5, 0.5, 0.5)
+    assert rows[110] == 28.0 && rows[132] == 26.0
+    assert fig_the_diver(fig_sample(108), mut state, mut cue, mut rows) == 28
+    let (_, _, after) = display_point(rows[45..55], 0.5, 0.5, 0.5)
+    assert after > before+2.25
+    assert fig_the_diver(fig_sample(118), mut state, mut cue, mut rows) == 28
+    assert rows[110] == 0.0
+}
+
+test "figure flue extends in place and bends before the soot figure steps" {
+    let state: [f64; 16] = [0.0; 16]
+    let cue: [f64; 12] = [0.0; 12]
+    let rows: [f64; 308] = [0.0; 308]
+    assert fig_chimney_man(fig_sample(0), mut state, mut cue, mut rows) == 28
+    let (_, start, _) = display_point(rows[111..121], 0.5, 0.5, 0.5)
+    assert fig_chimney_man(fig_sample(38), mut state, mut cue, mut rows) == 28
+    let (_, high, back) = display_point(rows[111..121], 0.5, 0.5, 0.5)
+    assert high > start+1.2 && high < 3.5
+    assert fig_chimney_man(fig_sample(65), mut state, mut cue, mut rows) == 28
+    let (_, low, front) = display_point(rows[111..121], 0.5, 0.5, 0.5)
+    assert low < 1.45 && front > back+1.0
+    assert fig_chimney_man(fig_sample(84), mut state, mut cue, mut rows) == 28
+    assert rows[11] == 0.0
+    assert fig_chimney_man(fig_sample(118), mut state, mut cue, mut rows) == 28
+    let (_, _, step) = display_point(rows[1..11], 0.5, 0.5, 0.5)
+    assert rows[11] == 46.0 && step > 1.0
+}

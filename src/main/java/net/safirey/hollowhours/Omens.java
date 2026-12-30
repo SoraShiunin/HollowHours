@@ -8,59 +8,64 @@ import org.bukkit.entity.*;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.util.Vector;
 
+/** Spigot bindings for the Blood golem, Allay and Enderman plans. */
 final class Omens {
     private Omens() {}
 
     static boolean start(Encounter e, boolean force) {
         return switch (e.kind) {
             case IRON_WITNESS -> witness(e);
-            case SOULS_REMEMBER -> souls(e, force);
-            case LAST_ENDERMAN -> swarm(e, force);
+            case SOULS_REMEMBER -> gather(e, true, force);
+            case LAST_ENDERMAN -> gather(e, false, force);
             default -> false;
         };
     }
 
+    // Test the whole golem footprint, including the middle of each edge.
     static boolean clearForGolem(Location at) {
-        for (double x : new double[]{-.69, .69}) {
-            for (double z : new double[]{-.69, .69}) {
-                Location corner = at.clone().add(x, 0, z);
-                if (!Scene.loaded(corner) || !Scene.loaded(corner.clone().add(0, 2, 0))) return false;
-                for (int y = 0; y < 3; y++)
-                    if (!corner.getBlock().getRelative(0, y, 0).isPassable()) return false;
+        if (!Scene.floor(at, 3)) return false;
+        World world = at.getWorld();
+        int right = Location.locToBlock(at.getX() + .69);
+        int back = Location.locToBlock(at.getZ() + .69);
+        for (int x = Location.locToBlock(at.getX() - .69); x <= right; ++x) {
+            for (int z = Location.locToBlock(at.getZ() - .69); z <= back; ++z) {
+                if (!world.isChunkLoaded(x >> 4, z >> 4)) return false;
+                for (int y = 0; y < 3; ++y)
+                    if (!Scene.open(world.getBlockAt(x, at.getBlockY() + y, z))) return false;
             }
         }
-        return Scene.floor(at, 3);
+        return true;
     }
 
     private static boolean witness(Encounter e) {
         Location origin = e.player.getLocation();
+        double[] points = new double[64];
         Location start = Scene.spot(origin, e.player.getEyeLocation(), 5, 8, 3, true, at -> {
-            if (at.getBlockY() != origin.getBlockY()) return false;
-            Vector path = origin.toVector().subtract(at.toVector()).setY(0);
-            double distance = path.length();
-            path.normalize();
-            for (double d = 0; d < distance - 1.8; d += .25)
-                if (!clearForGolem(at.clone().add(path.clone().multiply(d)))) return false;
-            return true;
+            Vector delta = origin.toVector().subtract(at.toVector());
+            int probes = Blood.omen_path(false, at.getBlockY() == origin.getBlockY(),
+                    delta.getX(), delta.getY(), delta.getZ(), points);
+            for (int i = 0; i < probes; ++i)
+                if (!clearForGolem(at.clone().add(points[2 * i], 0, points[2 * i + 1]))) return false;
+            return probes > 0;
         });
         if (start == null) return false;
         IronGolem golem = e.spawn(start, IronGolem.class, g -> g.setPlayerCreated(true));
-        int[] pause = {0};
-        return e.run(140, t -> {
-            if (pause[0] > 30) return ++pause[0] <= 53;
+        double[] motion = new double[3];
+        int limit = Blood.omen_witness(0, 0, 0, 0, motion);
+        return e.run(limit, t -> {
             Location feet = golem.getLocation();
-            Location target = e.player.getLocation();
-            if (Math.abs(target.getY() - feet.getY()) > 2 || target.distanceSquared(feet) > 144)
-                return false;
-            Vector delta = target.toVector().subtract(feet.toVector()).setY(0);
-            if (pause[0] == 0 && delta.lengthSquared() > 4) {
-                if (t > 85) return false;
-                Location next = feet.clone().add(delta.clone().normalize().multiply(.13)).setDirection(delta);
-                if (!clearForGolem(next) || !golem.teleport(next)) return false;
-                if (t % 8 == 1) e.sound(next, "minecraft:entity.iron_golem.step", .8f);
-            } else {
-                Scene.face(golem, e.player.getEyeLocation());
-                if (++pause[0] == 31) {
+            Vector delta = e.player.getLocation().toVector().subtract(feet.toVector());
+            int cue = Blood.omen_witness(t, delta.getX(), delta.getY(), delta.getZ(), motion);
+            switch (cue) {
+                case 0 -> { return false; }
+                case 1, 2 -> {
+                    Location next = feet.clone().add(motion[1], 0, motion[2]).setDirection(delta.setY(0));
+                    if (!clearForGolem(next) || !golem.teleport(Scene.surface(next))) return false;
+                    if (cue == 2) e.sound(next, "minecraft:entity.iron_golem.step", .8f);
+                }
+                case 3 -> Scene.face(golem, e.player.getEyeLocation());
+                case 4 -> {
+                    Scene.face(golem, e.player.getEyeLocation());
                     e.sound(feet, "minecraft:entity.iron_golem.death", .85f);
                     collapse(e, golem);
                 }
@@ -69,7 +74,7 @@ final class Omens {
         });
     }
 
-    // Keep the tag through the death event and give the client time to show the fall.
+    // Keep ownership through EntityDeathEvent so no golem loot reaches the ground.
     static void collapse(Encounter e, IronGolem golem) {
         e.watch(golem.getLocation());
         golem.setHealth(0);
@@ -80,157 +85,206 @@ final class Omens {
         });
     }
 
-    private static boolean souls(Encounter e, boolean force) {
-        Location feet = e.player.getLocation();
-        if (!force && (e.plugin.now()-e.plugin.history(e.player).walking>20
-                || e.world.getEnvironment() != World.Environment.NETHER
-                || feet.clone().subtract(0, .2, 0).getBlock().getType() != Material.SOUL_SAND)) return false;
-        List<Location> spots = new ArrayList<>();
-        for (int i = 0; i < 12 && spots.size() < 5; i++) {
-            Location guess = feet.clone().add(Scene.flat(feet).rotateAroundY(i * Math.PI * 5 / 6).multiply(2.6));
+    private static boolean gather(Encounter e, boolean souls, boolean force) {
+        Location feet = e.player.getLocation(), eye = e.player.getEyeLocation();
+        World.Environment dimension = e.world.getEnvironment();
+        boolean sand = souls && feet.clone().subtract(0, .2, 0).getBlock().getType() == Material.SOUL_SAND;
+        int walkAge = souls ? e.plugin.history(e.player).sinceWalk(e.plugin.now()) : 0;
+        int[] bounds = new int[6];
+        if (!Blood.omen_cast(souls, force, dimension == World.Environment.NETHER,
+                dimension == World.Environment.THE_END, walkAge, sand, bounds)) return false;
+
+        Vector forward = Scene.flat(feet);
+        double[] points = new double[40];
+        int samples = Blood.omen_candidates(souls, forward.getX(), forward.getZ(), points);
+        List<Location> spots = new ArrayList<>(bounds[1]);
+        for (int i = 0; i < samples && spots.size() < bounds[1]; ++i) {
+            Location guess = feet.clone().add(points[2 * i], 0, points[2 * i + 1]);
             if (!Scene.loaded(guess)) continue;
-            Location spot = Scene.ground(guess, 2, 1);
-            if (spot == null || (!force && spot.clone().subtract(0, 1, 0).getBlock().getType() != Material.SOUL_SAND))
-                continue;
-            if (spots.stream().noneMatch(other -> other.distanceSquared(spot) < 2)) spots.add(spot);
+            Location spot = Scene.ground(guess, bounds[2], bounds[3]);
+            if (spot == null || spots.stream().anyMatch(other -> other.distanceSquared(spot) < bounds[4])) continue;
+            if (souls) {
+                boolean soulSand = spot.clone().subtract(0, 1, 0).getBlock().getType() == Material.SOUL_SAND;
+                if (!Blood.omen_footing(true, force, soulSand)) continue;
+            } else {
+                if (!Scene.sight(eye, spot.clone().add(0, 1.5, 0))) continue;
+                spot.setDirection(eye.toVector().subtract(spot.toVector()).setY(0));
+            }
+            spots.add(spot);
         }
-        if (spots.size() < 3) return false;
-        List<Allay> spirits = new ArrayList<>();
-        for (Location spot : spots) {
-            e.watch(spot);
-            spirits.add(e.spawn(spot.clone().subtract(0, .6, 0), Allay.class, a -> {}));
+        if (spots.size() < bounds[0]) return false;
+        return souls ? spirits(e, feet, spots, bounds[5]) : apparitions(e, spots, bounds[5], false, false);
+    }
+
+    private static boolean spirits(Encounter e, Location origin, List<Location> spots, int duration) {
+        List<Allay> spirits = new ArrayList<>(spots.size());
+        double[] inward = new double[spots.size() * 2];
+        double[] frame = new double[spots.size() * 3];
+        for (int i = 0; i < spots.size(); ++i) {
+            inward[2 * i] = origin.getX() - spots.get(i).getX();
+            inward[2 * i + 1] = origin.getZ() - spots.get(i).getZ();
         }
-        e.sound(feet, "minecraft:block.soul_sand.hit", .6f);
-        return e.run(84, t -> {
-            if (t == 24) e.sound(feet, "minecraft:entity.allay.ambient_without_item", .5f);
-            for (int i = 0; i < spirits.size(); i++) {
+        if (Blood.omen_spirits(0, inward, frame) < 0) return false;
+        for (int i = 0; i < spots.size(); ++i) {
+            Location base = spots.get(i);
+            e.watch(base);
+            spirits.add(e.spawn(offset(base, frame, i), Allay.class, a -> {}));
+        }
+        e.sound(origin, "minecraft:block.soul_sand.hit", .6f);
+        return e.run(duration, t -> {
+            int effects = Blood.omen_spirits(t, inward, frame);
+            if (effects < 0) return false;
+            if ((effects & 1) != 0) e.sound(origin, "minecraft:entity.allay.ambient_without_item", .5f);
+            Location look = e.player.getEyeLocation();
+            for (int i = 0; i < spirits.size(); ++i) {
                 Location base = spots.get(i);
                 Allay spirit = spirits.get(i);
-                double rise = Math.min(1, Math.min(t, 84 - t) / 26.0);
-                double reach = Math.max(0, Math.sin(Math.PI * (t - 24) / 36));
-                Vector inward = feet.toVector().subtract(base.toVector()).setY(0).normalize();
-                Location at = base.clone().add(inward.multiply(reach * .65))
-                        .add(0, -.6 + rise * (1.55 + .13 * Math.sin(.2 * t + i)), 0);
+                Location at = offset(base, frame, i);
                 if (!Scene.loaded(at) || !spirit.teleport(at)) return false;
-                Scene.face(spirit, e.player.getEyeLocation());
-                if (t % 4 == 0) e.world.spawnParticle(Particle.SOUL, base, 2, .18, .16, .18, .025);
+                Scene.face(spirit, look);
+                if ((effects & 2) != 0) e.world.spawnParticle(Particle.SOUL, base, 2, .18, .16, .18, .025);
             }
             return true;
         });
     }
 
-    private static boolean swarm(Encounter e, boolean force) {
-        if (!force && e.world.getEnvironment() != World.Environment.THE_END) return false;
-        Location origin = e.player.getLocation();
-        Location eye = e.player.getEyeLocation();
-        List<Location> spots = new ArrayList<>();
-        // Stagger the ranks so the rear heads remain visible between the front ones.
-        for (int row = 0; row < 4 && spots.size() < 10; row++) {
-            for (int col = 0; col < 5; col++) {
-                double angle = (col - 2) * .22 + (row % 2 == 0 ? -.055 : .055);
-                Location guess = origin.clone().add(Scene.flat(origin).rotateAroundY(angle).multiply(5 + row * 2));
-                if (!Scene.loaded(guess)) continue;
-                Location at = Scene.ground(guess, 3, 2);
-                if (at == null || !Scene.sight(eye, at.clone().add(0, 1.5, 0))
-                        || spots.stream().anyMatch(other -> other.distanceSquared(at) < 1)) continue;
-                spots.add(at.setDirection(eye.toVector().subtract(at.toVector()).setY(0)));
-                if (spots.size() == 10) break;
-            }
-        }
-        return spots.size() == 10 && apparitions(e, spots, 60, false, false);
+    private static Location offset(Location base, double[] frame, int i) {
+        return base.clone().add(frame[3 * i], frame[3 * i + 1], frame[3 * i + 2]);
     }
 
     static boolean apparitions(Encounter e, List<Location> spots, int stare, boolean leaveTwin, boolean mirror) {
-        if (spots.isEmpty()) return false;
-        Location origin = e.player.getLocation();
-        Location eye = e.player.getEyeLocation();
-        List<Enderman> crowd = new ArrayList<>();
-        List<ItemDisplay> heads = new ArrayList<>();
-        ItemStack head = e.head();
-        for (Location spot : spots) {
-            e.watch(spot);
-            // Invisible carried block poses the arms. An item display retains
-            // the owner's skin, which Enderman carried block data cannot store.
-            Enderman actor = e.spawn(spot, Enderman.class,
-                    mob -> mob.setCarriedBlock(Material.BARRIER.createBlockData()));
-            crowd.add(actor);
-            Scene.face(actor, eye);
-            heads.add(e.prop(held(spot, eye), ItemDisplay.class, display -> {
-                display.setItemStack(head);
-                display.setTeleportDuration(2);
-                var transform = display.getTransformation();
-                transform.getScale().set(1.3f);
-                display.setTransformation(transform);
-            }));
+        return !spots.isEmpty() && new Crowd(e, spots, stare, leaveTwin, mirror).start();
+    }
+
+    // One instance per scene. Blood computes the head poses and all fragment
+    // tracks in batches. Only the corresponding Spigot entities live here.
+    private static final class Crowd {
+        private static final int SHARDS_PER_ACTOR = 6;
+        private static final int STRIDE = 8;
+
+        private final Encounter e;
+        private final List<Location> spots;
+        private final int stare;
+        private final boolean leaveTwin, mirror;
+        private final List<Enderman> crowd = new ArrayList<>();
+        private final List<ItemDisplay> heads = new ArrayList<>();
+        private final List<BlockDisplay> shards = new ArrayList<>();
+        private final double[] anchors, held, burst;
+        private final double phase = ThreadLocalRandom.current().nextDouble();
+        private Mannequin twin;
+
+        Crowd(Encounter e, List<Location> spots, int stare, boolean leaveTwin, boolean mirror) {
+            this.e = e;
+            this.spots = spots;
+            this.stare = stare;
+            this.leaveTwin = leaveTwin;
+            this.mirror = mirror;
+            anchors = new double[spots.size() * 2];
+            held = new double[spots.size() * 4];
+            burst = new double[spots.size() * SHARDS_PER_ACTOR * STRIDE];
         }
-        e.sound(origin, "minecraft:entity.enderman.stare", .65f);
-        List<BlockDisplay> shards = new ArrayList<>();
-        Mannequin[] twin = new Mannequin[1];
-        return e.run(stare + (leaveTwin ? 90 : 12), t -> {
-            if (t < stare && t % 2 == 0) {
-                Location look = e.player.getEyeLocation();
-                for (int i = 0; i < crowd.size(); i++) {
-                    Scene.face(crowd.get(i), look);
-                    Location position = held(spots.get(i), look);
-                    if (!Scene.loaded(position) || !heads.get(i).teleport(position)) return false;
+
+        boolean start() {
+            Location eye = e.player.getEyeLocation();
+            for (int i = 0; i < spots.size(); i++) {
+                anchors[2 * i] = spots.get(i).getX();
+                anchors[2 * i + 1] = spots.get(i).getZ();
+            }
+            if (!Blood.omen_heads(eye.getX(), eye.getZ(), anchors, held)) return false;
+            ItemStack head = e.head();
+            for (int i = 0; i < spots.size(); i++) {
+                Location spot = spots.get(i);
+                Location hand = hand(i);
+                if (!Scene.loaded(hand)) return false;
+                e.watch(spot);
+                // An invisible carried block holds the arms out. ItemDisplay
+                // retains the player's skin, unlike Enderman carried block data.
+                Enderman actor = e.spawn(spot, Enderman.class,
+                        mob -> mob.setCarriedBlock(Material.BARRIER.createBlockData()));
+                crowd.add(actor);
+                Scene.face(actor, eye);
+                heads.add(e.prop(hand, ItemDisplay.class, display -> {
+                    display.setItemStack(head);
+                    display.setTeleportDuration(2);
+                    var transform = display.getTransformation();
+                    transform.getScale().set(1.3f);
+                    display.setTransformation(transform);
+                }));
+            }
+            e.sound(e.player.getLocation(), "minecraft:entity.enderman.stare", .65f);
+            return e.run(Blood.omen_apparition(0, stare, leaveTwin), this::tick);
+        }
+
+        private Location hand(int i) {
+            int k = i * 4;
+            Location position = spots.get(i).clone().add(held[k], held[k + 1], held[k + 2]);
+            position.setYaw((float) held[k + 3]);
+            position.setPitch(0);
+            return position;
+        }
+
+        private boolean tick(int t) {
+            int cue = Blood.omen_apparition(t, stare, leaveTwin);
+            switch (cue) {
+                case 1 -> {
+                    Location eye = e.player.getEyeLocation();
+                    if (!Blood.omen_heads(eye.getX(), eye.getZ(), anchors, held)) return false;
+                    for (int i = 0; i < crowd.size(); i++) {
+                        Scene.face(crowd.get(i), eye);
+                        Location position = hand(i);
+                        if (!Scene.loaded(position) || !heads.get(i).teleport(position)) return false;
+                    }
+                }
+                case 2, 3 -> {
+                    crowd.forEach(e::retire);
+                    heads.forEach(e::retireProp);
+                    e.sound(spots.getFirst(), "minecraft:entity.enderman.teleport", .6f);
+                    if (!fragments(0)) return false;
+                    if (cue == 3) {
+                        Location survivor = spots.getFirst();
+                        if (!Scene.floor(survivor, 2)) return false;
+                        twin = e.spawn(survivor, Mannequin.class, m -> {
+                            m.setPlayerProfile(e.player.getPlayerProfile());
+                            m.setHideDescription(true);
+                            m.setImmovable(true);
+                        });
+                        Scene.face(twin, e.player.getEyeLocation());
+                    }
+                    return true;
+                }
+                case 4 -> { if (!fragments(t - stare)) return false; }
+                case 5 -> {
+                    shards.forEach(e::retireProp);
+                    shards.clear();
                 }
             }
-            if (t == stare) {
-                crowd.forEach(e::retire);
-                heads.forEach(Entity::remove);
-                e.sound(spots.getFirst(), "minecraft:entity.enderman.teleport", .6f);
-                for (Location spot : spots) burst(e, spot, shards);
-                if (leaveTwin) {
-                    Location survivor = spots.getFirst();
-                    if (!Scene.floor(survivor, 2)) return false;
-                    twin[0] = e.spawn(survivor, Mannequin.class, m -> {
-                        m.setPlayerProfile(e.player.getPlayerProfile());
-                        m.setHideDescription(true);
-                        m.setImmovable(true);
-                    });
-                    Scene.face(twin[0], e.player.getEyeLocation());
-                }
-            } else if (t == stare + 2) {
-                ThreadLocalRandom rng = ThreadLocalRandom.current();
-                for (BlockDisplay shard : shards) {
-                    var transform = shard.getTransformation();
-                    transform.getTranslation().set(rng.nextFloat(-.95f, .95f), rng.nextFloat(-.4f, .9f),
-                            rng.nextFloat(-.95f, .95f));
-                    transform.getScale().set(.01f);
-                    transform.getLeftRotation().rotateXYZ(1, 2, 1);
-                    shard.setInterpolationDelay(0);
-                    shard.setTransformation(transform);
-                }
-            }
-            if (t == stare + 12 && leaveTwin) shards.forEach(Entity::remove);
-            if (t > stare && twin[0] != null) {
-                if (mirror) {
-                    Location view = e.player.getEyeLocation();
-                    twin[0].setRotation(view.getYaw() + 180, view.getPitch());
-                } else Scene.face(twin[0], e.player.getEyeLocation());
+            if (twin != null) {
+                Location view = e.player.getEyeLocation();
+                if (mirror) twin.setRotation(view.getYaw() + 180, view.getPitch());
+                else Scene.face(twin, view);
             }
             return true;
-        });
-    }
+        }
 
-    private static Location held(Location feet, Location eye) {
-        Location facing = feet.clone().setDirection(eye.toVector().subtract(feet.toVector()).setY(0));
-        facing.setPitch(0);
-        return facing.add(Scene.flat(facing).multiply(.53)).add(0, 1.57, 0);
-    }
-
-    private static void burst(Encounter e, Location spot, List<BlockDisplay> shards) {
-        ThreadLocalRandom rng = ThreadLocalRandom.current();
-        for (int i = 0; i < 6; i++) {
-            Location at = spot.clone().add(0, rng.nextDouble(.5, 2.45), 0);
-            shards.add(e.prop(at, BlockDisplay.class, shard -> {
-                shard.setBlock(Material.CRYING_OBSIDIAN.createBlockData());
-                var transform = shard.getTransformation();
-                transform.getScale().set(rng.nextFloat(.12f, .29f));
-                transform.getLeftRotation().rotateXYZ(rng.nextFloat() * 3, rng.nextFloat() * 3, 0);
-                shard.setTransformation(transform);
-                shard.setInterpolationDuration(10);
-            }));
+        private boolean fragments(int age) {
+            int duration = Blood.omen_shards(age, spots.size(), phase, burst);
+            if (duration < 0) return false;
+            if (age == 0) {
+                for (Location spot : spots) {
+                    if (!Scene.loaded(spot)) return false;
+                    for (int i = 0; i < SHARDS_PER_ACTOR; i++) {
+                        BlockDisplay shard = Displays.block(e, spot, Material.CRYING_OBSIDIAN);
+                        shard.setBrightness(new Display.Brightness(10, 5));
+                        shards.add(shard);
+                    }
+                }
+            }
+            for (int i = 0; i < shards.size(); i++) {
+                int k = i * STRIDE;
+                double size = burst[k + 7];
+                Displays.transform(shards.get(i), burst, k, size, size, size, duration);
+            }
+            return true;
         }
     }
 }

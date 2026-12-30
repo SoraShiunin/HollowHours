@@ -15,7 +15,8 @@ final class Chapter {
     Location memory;
     private final Location start;
     private Location focus;
-    String reaction="ignore";
+    private static final String[] REACTIONS={"ignore","investigate","flee"};
+    private int reaction;
     Runnable delivered=()->{};
 
     Chapter(Encounter e, Story story, int stage, boolean forced, Location context, StoryProgress state) {
@@ -30,6 +31,10 @@ final class Chapter {
         e.chapter=this;
     }
     void remember(Location at) { memory=at.clone(); }
+    int responseCode() {
+        return switch(response) { case "investigate" -> 1; case "flee" -> 2; default -> 0; };
+    }
+    String reaction() { return REACTIONS[reaction]; }
     boolean base() { return e.plugin.scene(e,forced,context); }
     boolean sign(String... lines) { return Hauntings.sign(e,context,lines); }
 
@@ -53,10 +58,9 @@ final class Chapter {
             if(focus==null && context!=null) focus=context.clone();
             if(focus==null) focus=start.clone().add(Scene.flat(start).multiply(5));
         }
-        if(here.distanceSquared(start)>=36 && here.distance(focus)>start.distance(focus)+2) reaction="flee";
-        else if(!reaction.equals("flee") && (here.distance(focus)+1.4<start.distance(focus)
-                || (p.isSneaking() && Scene.looking(p,focus.clone().add(0,.6,0),.7))))
-            reaction="investigate";
+        boolean inspecting=p.isSneaking() && Scene.looking(p,focus.clone().add(0,.6,0),.7);
+        reaction=Blood.story_reaction(reaction,here.distanceSquared(start),here.distance(focus),
+                start.distance(focus),inspecting);
     }
     private void consider(Location at) {
         if(focus==null || at.distanceSquared(start)<focus.distanceSquared(start)) focus=at;

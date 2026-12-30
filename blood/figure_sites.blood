@@ -1,0 +1,116 @@
+namespace hollow
+
+// The first two flags share the woodland convention. 4 means rain in the
+// world, 8 means the player stands in or directly on snow. Daytime encounters
+// can also occur in dark interiors, in cold country or during a storm.
+@export("figure_sites")
+pub fn figure_sites(kind: i32, forced: bool, environment: i32, temperature: f64,
+                    light: i32, yaw: f64, seed: i32, mut out: [f64]) -> i32 {
+    if kind < 34 || kind > 43 || out.len() < 48 { return 0 }
+    let cold = kind == 38 && (temperature < 0.15 || (environment & 8) != 0)
+    let wet = kind == 40 && (environment & 4) != 0
+    if !forced && ((environment & 1) == 0 || ((environment & 2) == 0 && light > 5 && !cold && !wet)) { return 0 }
+    let sign = if seed%2 == 0 { 1.0 } else { -1.0 }
+    // Lifetime, headroom, Y search, aim height, minimum view cosine, mirror.
+    out[0] = 120.0
+    out[1] = if kind == 36 || kind == 41 || kind == 42 || kind == 43 { 4.0 } else { 3.0 }
+    out[2] = 2.0
+    out[3] = if kind == 40 { 1.4 } else { 1.85 }
+    out[4] = if forced { 0.70 } else { 0.84 }
+    out[5] = sign
+    let heading = -yaw*std.f64.PI/180.0
+    for i in 0..21 {
+        let rank = ((i+1)/2).to_f64()
+        let angle = heading + 0.038*rank*sign*if i%2 == 0 { 1.0 } else { -1.0 }
+        let (x,z) = std.f64.sin_cos(angle)
+        let d = 7.5+((i*3+2)%7).to_f64()*0.5
+        out[6+i*2] = x*d
+        out[7+i*2] = z*d
+    }
+    21
+}
+
+// Half width, rear reach, forward reach, walking distance. Arms and props
+// may project over a drop. Feet and objects that fall need solid support.
+priv fn fig_bounds(kind: i32) -> (f64, f64, f64, f64) {
+    match kind {
+        34 => (1.04, 0.76, 4.73, 3.56),
+        35 => (1.18, 0.75, 4.03, 2.72),
+        36 => (1.16, 0.85, 5.00, 3.58),
+        37 => (1.17, 0.85, 5.27, 3.23),
+        38 => (1.20, 1.20, 5.08, 4.05),
+        39 => (1.20, 1.20, 5.32, 4.05),
+        40 => (1.05, 0.80, 5.00, 3.67),
+        41 => (1.00, 0.75, 2.77, 1.24),
+        42 => (1.32, 0.80, 5.17, 3.90),
+        43 => (0.87, 0.72, 3.60, 2.14),
+        _ => (0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+@export("figure_lane")
+pub fn figure_lane(kind: i32, x: f64, z: f64, sign: f64, mut state: [f64], mut cells: [i32]) -> i32 {
+    if state.len() < 32 || kind < 34 || kind > 43 { return 0 }
+    let distance = std.f64.sqrt(x*x+z*z)
+    if distance < 6.8 || distance > 11.25 { return 0 }
+    let fx = x/distance
+    let fz = z/distance
+    let (width, back, front, steps) = fig_bounds(kind)
+    let wx = 0.5+width*fz.abs()
+    let wz = 0.5+width*fx.abs()
+    let left = (std.num.min(-back*fx, front*fx)-wx).to_i32()
+    let right = (std.num.max(-back*fx, front*fx)+wx).to_i32()
+    let near = (std.num.min(-back*fz, front*fz)-wz).to_i32()
+    let far = (std.num.max(-back*fz, front*fz)+wz).to_i32()
+    let n: u64 = 0
+    for i in 0..(right-left+1).to_u64() {
+        let dx = i.to_i32()+left
+        let a = dx.to_f64()
+        for j in 0..(far-near+1).to_u64() {
+            let dz = j.to_i32()+near
+            let b = dz.to_f64()
+            let side = a*fz-b*fx
+            let along = a*fx+b*fz
+            if !on_lane(side, along, a, b, fx, fz, width, -back, front) { continue }
+            if 3*n+2 >= cells.len() { return 0 }
+            cells[3*n] = dx
+            cells[3*n+1] = dz
+            let walk = on_lane(side, along, a, b, fx, fz, 0.48, -0.46, steps+0.38)
+            let debris = match kind {
+                36 => on_lane(side, along, a, b, fx, fz, 0.88, -0.51, -0.23),
+                39 => on_lane(side, along, a, b, fx, fz, 1.08, -1.05, 0.54),
+                _ => false
+            }
+            cells[3*n+2] = if walk || debris { 1 } else { 0 }
+            n += 1
+        }
+    }
+    state[0] = fx
+    state[1] = fz
+    state[2] = if sign < 0.0 { -1.0 } else { 1.0 }
+    for i in 3..32 { state[i] = 0.0 }
+    n.to_i32()
+}
+
+test "figure sites keep forced previews independent of weather and place on loaded ground" {
+    let sites: [f64; 48] = [0.0; 48]
+    let cells: [i32; 192] = [0; 192]
+    let state: [f64; 32] = [0.0; 32]
+    assert figure_sites(38, false, 1, 0.1, 15, 0.0, 2, mut sites) == 21
+    assert figure_sites(40, false, 5, 0.6, 15, 0.0, 2, mut sites) == 21
+    assert figure_sites(36, false, 1, 0.6, 15, 0.0, 2, mut sites) == 0
+    for i in 34..44 {
+        let kind = i.to_i32()
+        assert figure_sites(kind, true, 0, 0.5, 15, 90.0, 1, mut sites) == 21
+        assert sites[0] == 120.0 && sites[6] < -8.0 && sites[7].abs() < 0.001
+        let n = figure_lane(kind, -6.0, 6.0, sites[5], mut state, mut cells)
+        assert n > 6 && n <= 64
+        let anchor = false
+        let overhang = false
+        for j in 0..n.to_u64() {
+            if cells[3*j] == 0 && cells[3*j+1] == 0 && cells[3*j+2] == 1 { anchor = true }
+            if cells[3*j+2] == 0 { overhang = true }
+        }
+        assert anchor && overhang
+    }
+}

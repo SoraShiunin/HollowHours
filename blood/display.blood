@@ -1,0 +1,71 @@
+namespace hollow
+
+// Minecraft scales and rotates a block around its corner. Author rigs in blocks
+// about their centers. Return translation and a unit quaternion, in that order.
+priv fn pose_frame(x: f64, y: f64, z: f64, w: f64, h: f64, d: f64,
+                   yaw: f64, pitch: f64, roll: f64, mut frame: [f64]) -> bool {
+    if frame.len() < 7 || w < 0.0 || h < 0.0 || d < 0.0 { return false }
+    let sy = std.f64.sin(yaw * 0.5)
+    let cy = std.f64.cos(yaw * 0.5)
+    let sx = std.f64.sin(pitch * 0.5)
+    let cx = std.f64.cos(pitch * 0.5)
+    let sz = std.f64.sin(roll * 0.5)
+    let cz = std.f64.cos(roll * 0.5)
+    let qx = cy * sx * cz + sy * cx * sz
+    let qy = sy * cx * cz - cy * sx * sz
+    let qz = cy * cx * sz - sy * sx * cz
+    let qw = cy * cx * cz + sy * sx * sz
+    let tx = qz * h - qy * d
+    let ty = qx * d - qz * w
+    let tz = qy * w - qx * h
+    frame[0] = x - 0.5*w + qw*tx + qy*tz - qz*ty
+    frame[1] = y - 0.5*h + qw*ty + qz*tx - qx*tz
+    frame[2] = z - 0.5*d + qw*tz + qx*ty - qy*tx
+    frame[3] = qx
+    frame[4] = qy
+    frame[5] = qz
+    frame[6] = qw
+    return true
+}
+
+// A complete rig crosses the host boundary once per keyframe. Each row is
+// the size followed by a seven-number transform, matching the forest rigs.
+priv fn display_part(mut row: [f64], x: f64, y: f64, z: f64, w: f64, h: f64, d: f64,
+                     yaw: f64, pitch: f64, roll: f64) {
+    row[0] = w
+    row[1] = h
+    row[2] = d
+    let ok = pose_frame(x, y, z, w, h, d, yaw, pitch, roll, mut row[3..10])
+    assert ok
+}
+
+// Apply the packed transform to a point on the unit cube. These probes test
+// the pose actually sent to the client, including rotation about the corner.
+priv fn display_point(row: [f64], u: f64, v: f64, w: f64) -> (f64, f64, f64) {
+    let x = u * row[0]
+    let y = v * row[1]
+    let z = w * row[2]
+    let qx = row[6]
+    let qy = row[7]
+    let qz = row[8]
+    let qw = row[9]
+    let tx = 2.0 * (qy*z - qz*y)
+    let ty = 2.0 * (qz*x - qx*z)
+    let tz = 2.0 * (qx*y - qy*x)
+    (row[3] + x + qw*tx + qy*tz - qz*ty,
+     row[4] + y + qw*ty + qz*tx - qx*tz,
+     row[5] + z + qw*tz + qx*ty - qy*tx)
+}
+
+@export("hour_pose")
+pub fn hour_pose(x: f64, y: f64, z: f64, w: f64, h: f64, d: f64,
+                 yaw: f64, pitch: f64, roll: f64, mut frame: [f64]) -> bool {
+    return pose_frame(x, y, z, w, h, d, yaw, pitch, roll, mut frame)
+}
+
+test "display pivot stays centered after a quarter turn" {
+    let dst = Vec.filled<f64>(7, 0.0)
+    assert(pose_frame(1.0, 3.0, 5.0, 2.0, 4.0, 6.0, 1.5707963267948966, 0.0, 0.0, mut dst))
+    assert((dst[0] + 2.0).abs() < 0.000001 && dst[1] == 1.0 && (dst[2] - 6.0).abs() < 0.000001)
+    assert((dst[4] * dst[4] + dst[6] * dst[6] - 1.0).abs() < 0.000001)
+}

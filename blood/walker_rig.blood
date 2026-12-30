@@ -1,0 +1,203 @@
+namespace hollow
+
+// The stage-six Birch Walker's birch, dark oak, black face and two lit knots.
+// The first twelve rows retain its material slots. The last four are the left
+// shin and forearm, then the right shin and forearm. All pivots use +Z forward.
+@derive(Copy)
+priv struct WalkerBase {
+    x: f64
+    z: f64
+    yaw: f64
+    s: f64
+    c: f64
+}
+
+priv fn walker_box(mut rows: [f64], base: WalkerBase, row: u64, slot: f64,
+                   x: f64, y: f64, z: f64, w: f64, h: f64, d: f64, pitch: f64, roll: f64) {
+    let k = row * 11
+    rows[k] = slot
+    display_part(mut rows[k+1..k+11], base.x + base.c*x + base.s*z, y,
+                 base.z - base.s*x + base.c*z, w, h, d, base.yaw, pitch, roll)
+}
+
+// The mask, eyes and branch tips share the skull's swivel. Roll, then pitch,
+// then yaw matches the rotation order in pose_frame, including a cocked head
+// turning to look back while the shoulders carry on in the old direction.
+priv struct WalkerSkull {
+    base: WalkerBase
+    y: f64
+    pitch: f64
+    roll: f64
+    sp: f64
+    cp: f64
+    sr: f64
+    cr: f64
+}
+
+priv fn walker_detail(mut out: [f64], skull: WalkerSkull, row: u64, slot: f64,
+                      x: f64, y: f64, z: f64, w: f64, h: f64, d: f64, branch: f64) {
+    let rolled = x*skull.sr + y*skull.cr
+    walker_box(mut out, skull.base, row, slot, x*skull.cr - y*skull.sr,
+               skull.y + rolled*skull.cp - z*skull.sp, rolled*skull.sp + z*skull.cp,
+               w, h, d, skull.pitch, skull.roll + branch)
+}
+
+// Solve two equal segments. Knees go forward, elbows back. As weight moves
+// onto the hands, the hinges swing outward about the root-to-contact axis.
+// The ground target is the lowest corner of the rotated block,
+// so the planted end stays down even when the lower limb is almost horizontal.
+priv fn walker_chain(mut out: [f64], base: WalkerBase, upper: u64, lower: u64, arm: bool,
+                     x: f64, source_y: f64, source_z: f64, contact_y: f64, offset: f64, low: f64) {
+    let slot = if arm { 1.0 } else { 0.0 }
+    let width = if arm { 0.105 } else { 0.115 }
+    let depth = if arm { 0.115 } else { 0.148 }
+    let radius = (depth - 0.004) * 0.5
+    let length = if arm { 0.695 } else { 0.62 }
+    let flare = low * (if arm { 0.21 } else { 0.095 }) * (if x < 0.0 { -1.0 } else { 1.0 })
+    let pole = std.f64.sqrt(1.0 - flare*flare) * (if arm { -1.0 } else { 1.0 })
+    let end_z = source_z + offset
+    let end_y = contact_y + radius * offset.abs() / (2.0 * length)
+    let joint_y = 0.0
+    let joint_z = 0.0
+    let spread = 0.0
+    // Refine the sole's projected thickness as the joint bends. Apply the
+    // small residual at the hinge to keep both pieces joined at contact.
+    for _ in 0..3 {
+        let drop = source_y - end_y
+        let span_sq = drop*drop + offset*offset
+        let bend_sq = length*length / span_sq - 0.25
+        let ratio = if bend_sq > 0.00000001 { std.f64.sqrt(bend_sq) } else { 0.0 }
+        let bend = pole * ratio
+        spread = flare * ratio * std.f64.sqrt(span_sq)
+        let up = drop*0.5 + offset*bend
+        let along = -offset*0.5 + drop*bend
+        let flat = up*up + along*along
+        let roll_sin = spread.abs() / std.f64.sqrt(flat + spread*spread)
+        end_y = contact_y + (radius*along.abs() + (width - 0.004)*0.5*up.abs()*roll_sin) / std.f64.sqrt(flat)
+        joint_y = end_y + up
+        joint_z = end_z + along
+    }
+    let uy = source_y - joint_y
+    let uz = source_z - joint_z
+    let ly = joint_y - end_y
+    let lz = joint_z - end_z
+    let middle = x + spread*0.5
+    let upper_sq = uy*uy + uz*uz
+    let lower_sq = ly*ly + lz*lz
+    // A small socket overlap closes the silhouette at the elbow and knee.
+    // Taper the lower piece slightly to keep the bark faces from flickering.
+    walker_box(mut out, base, upper, slot, middle, (source_y + joint_y)*0.5,
+               (source_z + joint_z)*0.5, width, std.f64.sqrt(upper_sq + spread*spread) + 0.048,
+               depth, std.f64.atan2(uz, uy), std.f64.atan2(spread, std.f64.sqrt(upper_sq)))
+    walker_box(mut out, base, lower, slot, middle, (joint_y + end_y)*0.5,
+               (joint_z + end_z)*0.5, width - 0.004, std.f64.sqrt(lower_sq + spread*spread),
+               depth - 0.004, std.f64.atan2(lz, ly), -std.f64.atan2(spread, std.f64.sqrt(lower_sq)))
+}
+
+// World-space offsets from the original display anchors. Body and head are
+// independent absolute yaw angles in radians. A step advances 0.70 blocks
+// while gait travels between -1 and +1. Positive swing lifts the left leg
+// and the opposite hand. Fold transfers weight onto both pairs of limbs.
+@export("walker_pose")
+pub fn walker_pose(dx: f64, dz: f64, body: f64, head: f64, tilt: f64, lean: f64,
+                   fold: f64, gait: f64, swing: f64, mut out: [f64]) -> i32 {
+    if out.len() < 176 { return 0 }
+    let (s, c) = std.f64.sin_cos(body)
+    let base = WalkerBase { x: dx, z: dz, yaw: body, s, c }
+    let low = std.f64.clamp(fold, 0.0, 1.0)
+    let tall = 1.0 - low
+    let reach = std.f64.clamp(lean, 0.0, 0.5) * tall
+    let angle = reach + 1.48*low
+    let (front, rise) = std.f64.sin_cos(angle)
+    let step = std.f64.clamp(gait, -1.0, 1.0)
+    let lift = std.f64.clamp(swing, -1.0, 1.0)
+    let stride = step * 0.35
+    // Let the hip rise by the projected thickness of the planted shin.
+    // Clamping it here would make the straight knee buckle near mid-stride.
+    let standing = std.f64.sqrt(1.24*1.24 - stride*stride) + 0.072*stride.abs()/1.24
+    let hip_y = tall*standing + low*(0.76 - 0.04*lift.abs())
+    let hip_z = -0.43*low - 0.20*reach
+    let shoulder_y = hip_y + 0.86*rise
+    let shoulder_z = hip_z + 0.86*front
+    // Continue the trunk through the tiny gap between shoulders and skull.
+    walker_box(mut out, base, 0, 0.0, 0.0, hip_y + 0.47*rise, hip_z + 0.47*front,
+               0.34, 1.04, 0.27, angle, 0.0)
+    walker_box(mut out, base, 1, 1.0, 0.0, shoulder_y, shoulder_z,
+               0.61, 0.15, 0.24, angle, 0.0)
+
+    // Retract the neck into the shoulders as the spine turns horizontal.
+    // The mask tips up from near the ground to keep watching the player.
+    let neck = 1.245 - 0.15*low
+    let inset = 0.028 - 0.08*low
+    let mask_z = hip_z + neck*front + inset*rise
+    let mask_y = std.num.min(2.485, hip_y + neck*rise - inset*front)
+    let (sh, ch) = std.f64.sin_cos(head)
+    let face = WalkerBase { x: dx + s*mask_z, z: dz + c*mask_z, yaw: head, s: sh, c: ch }
+    let pitch = -0.28*low
+    let roll = std.f64.clamp(tilt, -0.6, 0.6)
+    let (sp, cp) = std.f64.sin_cos(pitch)
+    let (sr, cr) = std.f64.sin_cos(roll)
+    let skull = WalkerSkull { base: face, y: mask_y, pitch, roll, sp, cp, sr, cr }
+    walker_box(mut out, face, 2, 0.0, 0.0, mask_y, 0.0, 0.45, 0.56, 0.40, pitch, roll)
+    walker_detail(mut out, skull, 3, 2.0, 0.0, -0.012, 0.202, 0.325, 0.32, 0.022, 0.0)
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        let row = 4 + 4*i
+        let lower = 12 + 2*i
+        walker_detail(mut out, skull, row+2, 3.0, side*0.087, 0.038, 0.216,
+                      0.055, 0.065, 0.018, 0.0)
+        walker_detail(mut out, skull, row+3, 1.0, side*0.196, 0.316, -0.048,
+                      0.075, 0.273, 0.084, -side*0.46)
+        let sole = std.num.max(0.0, -side*lift) * (0.15 - 0.04*low)
+        walker_chain(mut out, base, row, lower, false, side*0.115, hip_y, hip_z,
+                     sole, -side*stride, low)
+        let arm = side*step*(0.29 + 0.06*low)
+        let hanging = shoulder_y - std.f64.sqrt(1.39*1.39 - arm*arm) - 0.0555*arm.abs()/1.39
+        let hand = std.num.max(0.0, hanging) + std.num.max(0.0, side*lift)*0.12*low
+        walker_chain(mut out, base, row+1, lower+1, true, side*0.28, shoulder_y, shoulder_z,
+                     hand, arm, low)
+    }
+    16
+}
+
+test "walker mask, knots and twigs follow the same head turn" {
+    let pose = Vec.filled<f64>(176, 0.0)
+    assert walker_pose(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut pose) == 16
+    let old = Vec.filled<f64>(132, 0.0)
+    assert wood_walker(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, mut old) == 12
+    for row in 1..12 {
+        if row >= 4 && row % 4 < 2 { continue }
+        for field in 0..11 {
+            let k = row*11 + field
+            assert (pose[k] - old[k]).abs() < 0.000001
+        }
+    }
+    assert walker_pose(3.0, -1.0, -1.2, 2.1, 0.57, 0.4, 1.0, -0.5, 0.6, mut pose) == 16
+    // Compare the lit knot against its authored position on the rotated skull.
+    let (x, y, z) = display_point(pose[23..33], 0.5 - 0.087/0.45, 0.5 + 0.038/0.56, 0.5 + 0.216/0.4)
+    let (ex, ey, ez) = display_point(pose[67..77], 0.5, 0.5, 0.5)
+    assert (x-ex).abs() + (y-ey).abs() + (z-ez).abs() < 0.000001
+}
+
+test "walker keeps feet planted, then takes weight on diagonal pairs" {
+    let pose = Vec.filled<f64>(176, 0.0)
+    for frame in 0..6 {
+        let fold = std.num.min(frame.to_f64() * 0.25, 1.0)
+        let gait = if frame == 5 { 0.0 } else { 2.0*fold - 1.0 }
+        let lift = 1.0 - gait*gait
+        assert walker_pose(0.0, 0.0, 0.0, 1.4, 0.6, 0.5, fold, gait, lift, mut pose) == 16
+        for row in 0..16 {
+            let k = row*11 + 1
+            let bottom = 3.0
+            for corner in 0..8 {
+                let (x, y, z) = display_point(pose[k..k+10], (corner & 1).to_f64(),
+                                             ((corner / 2) & 1).to_f64(), (corner / 4).to_f64())
+                assert x.abs() <= 0.5 && z.abs() <= 1.25 && y >= -0.000001 && y < 3.0
+                bottom = std.num.min(bottom, y)
+            }
+            if row == 14 || (row == 13 && fold == 1.0) { assert bottom.abs() < 0.000001 }
+            if row == 12 && frame == 2 { assert bottom > 0.1 }
+            if frame == 5 && (row == 12 || row == 15) { assert bottom > 0.1 }
+        }
+    }
+}

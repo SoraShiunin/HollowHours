@@ -1,0 +1,45 @@
+namespace hollow
+
+// Only an active miner may make a melee attack or receive a hit. Props
+// and ordinary witnesses never participate in combat, even during previews.
+@export("hour_miner")
+pub fn hour_miner(kind: i32, resolved: bool) -> bool {
+    kind == CH_ATTACK && !resolved
+}
+
+// These IDs are snapshots, not entity handles. -1 denotes a vanilla entity,
+// 0 a protected actor, 1 the still-active pursuing miner.
+@export("hour_damage")
+pub fn hour_damage(source: i32, victim: i32, direct_melee: bool, player: bool) -> bool {
+    if victim == 0 { return false }
+    source < 0 || (source == 1 && direct_melee && player)
+}
+
+@export("hour_vehicle")
+pub fn hour_vehicle(vehicle_actor: bool, rider: i32, same_scene: bool) -> bool {
+    if same_scene { return true }
+    !vehicle_actor && (rider < 0 || rider == CH_PASSENGER)
+}
+
+// Endermen cannot escape their marks by teleporting. Movement of displays
+// and scripted actors is applied by the host using Entity.teleport.
+@export("hour_movable")
+pub fn hour_movable(kind: i32, chapter: bool, enderman: bool, display: bool) -> bool {
+    if enderman { return false }
+    if display || chapter { return true }
+    match kind {
+        CH_CROW | CH_BIRCH | CH_CAMP | CH_CHILD | CH_PIT | CH_CART | CH_CRAWLER |
+        CH_GOLEM | CH_SOULS | CH_CAT | CH_BED | CH_END => true,
+        _ => false
+    }
+}
+
+test "protections restrict combat to the first real miner hit" {
+    assert hour_miner(CH_ATTACK, false) && !hour_miner(CH_ATTACK, true)
+    assert !hour_miner(CH_GOLEM, false)
+    assert hour_damage(1, -1, true, true) && hour_damage(-1, 1, true, false)
+    assert !hour_damage(0, -1, true, true) && !hour_damage(1, -1, false, true)
+    assert !hour_damage(-1, 0, true, false)
+    assert !hour_vehicle(true, -1, false) && hour_vehicle(false, CH_PASSENGER, false)
+    assert !hour_movable(CH_END, true, true, false) && hour_movable(CH_END, true, false, true)
+}

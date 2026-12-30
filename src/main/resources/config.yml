@@ -1,4 +1,4 @@
-# HollowHours 1.2.1  |  Spigot 26.3
+# HollowHours 2.2.0  |  Spigot 26.4.1  |  Java 25
 # Edit while the server is stopped. Times are seconds unless stated otherwise.
 # All distances are blocks. Radius checks use distance from the player, not a cube.
 # One 25% roll per check. Closing a door, sleeping and lightning are separate events.
@@ -184,6 +184,69 @@ scares:
   last_enderman:
     enabled: true
     volume: 1
+
+  # The figures from Silent Forest can also appear on their own at night
+  # near trees. Forced previews just need open, level ground.
+  the_procession:
+    enabled: true
+    volume: 1.0
+
+  borrowed_stride:
+    enabled: true
+    volume: 1.0
+
+  the_breakaway:
+    enabled: true
+    volume: 1.0
+
+  the_fold:
+    enabled: true
+    volume: 1.0
+
+  the_split:
+    enabled: true
+    volume: 1.0
+
+  # Standalone humanoid encounters. Each has its own volume and repeat timer.
+  bell_keeper:
+    enabled: true
+    volume: 1.0
+
+  lantern_bearer:
+    enabled: true
+    volume: 1.0
+
+  the_marionette:
+    enabled: true
+    volume: 1.0
+
+  the_seamstress:
+    enabled: true
+    volume: 1.0
+
+  snow_widow:
+    enabled: true
+    volume: 1.0
+
+  the_moult:
+    enabled: true
+    volume: 1.0
+
+  the_diver:
+    enabled: true
+    volume: 1.0
+
+  chimney_man:
+    enabled: true
+    volume: 1.0
+
+  antlered_guest:
+    enabled: true
+    volume: 1.0
+
+  the_negative:
+    enabled: true
+    volume: 1.0
 
 # Global story switch. The three day settings apply to The Gift in its original world.
 story:

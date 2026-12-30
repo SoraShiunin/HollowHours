@@ -1,0 +1,350 @@
+namespace hollow
+
+// Iron Witness and the cat share a level approach. Plan a row of floor
+// probes from the actor to the stopping distance. A cat can turn early
+// where the floor ends. A golem requires clearance along the entire row.
+@export("omen_path")
+pub fn omen_path(cat: bool, level: bool, dx: f64, dy: f64, dz: f64, mut points: [f64]) -> i32 {
+    if !cat && !level { return 0 }
+    let flat = std.f64.sqrt(dx * dx + dz * dz)
+    if flat < 0.0001 { return 0 }
+    let stride: f64 = if cat { 0.12 } else { 0.25 }
+    let stop = if cat { std.f64.sqrt(flat * flat + dy * dy) - 1.1 } else { flat - 1.8 }
+    let n: u64 = 0
+    let d: f64 = 0.0
+    while d < stop {
+        if n >= points.len() / 2 { return 0 }
+        points[n * 2] = dx * d / flat
+        points[n * 2 + 1] = dz * d / flat
+        n += 1
+        d += stride
+    }
+    return n.to_i32()
+}
+
+// State holds ticks spent at the player followed by the current step (x,z).
+// Output: 0 close, 1 advance, 2 audible step, 3 look, 4 collapse, 5 falling.
+@export("omen_witness")
+pub fn omen_witness(tick: i32, dx: f64, dy: f64, dz: f64, mut state: [f64]) -> i32 {
+    if state.len() < 3 { return 0 }
+    if tick == 0 { return 140 }
+    if state[0] > 30.0 {
+        state[0] += 1.0
+        return if state[0] <= 53.0 { 5 } else { 0 }
+    }
+    let flat_sq = dx * dx + dz * dz
+    if dy * dy > 4.0 || flat_sq + dy * dy > 144.0 { return 0 }
+    if state[0] == 0.0 && flat_sq > 4.0 {
+        if tick > 85 { return 0 }
+        let stride = 0.13 / std.f64.sqrt(flat_sq)
+        state[1] = dx * stride
+        state[2] = dz * stride
+        return if tick % 8 == 1 { 2 } else { 1 }
+    }
+    state[0] += 1.0
+    return if state[0] == 31.0 { 4 } else { 3 }
+}
+
+// The Gift uses zero-based chapter numbers. The standalone scene is chapter 2.
+// Return the scene length at setup and the action afterwards. Frame slots:
+// path index, item (0 bone, 1 skull, 2 head), darkness ticks, step-back yaw.
+@export("omen_cat")
+pub fn omen_cat(stage: i32, steps: i32, tick: i32, distance_sq: f64, mut frame: [i32]) -> i32 {
+    if frame.len() < 4 || stage < 0 || stage > 4 { return 0 }
+    if stage == 3 {
+        if tick == 0 { return 45 }
+        return if tick == 32 { 8 } else { 1 }
+    }
+    if stage == 4 { return if tick == 0 { 120 } else { 3 } }
+    if steps < 8 || steps > 64 { return 0 }
+    let drop = steps + 12
+    if tick == 0 { return drop + 100 }
+    if tick < steps {
+        frame[0] = tick
+        return 2
+    }
+    if tick < drop { return 3 }
+    if tick == drop {
+        if distance_sq > 25.0 { return 0 }
+        frame[1] = stage
+        frame[2] = if stage == 2 { 200 } else { 0 }
+        return 4
+    }
+    if tick == drop + 1 { return 5 }
+    if tick < drop + 6 { return 1 }
+    let back = steps - 1 - 2 * (tick - drop - 6)
+    if back < 0 { return 7 }
+    frame[0] = back
+    frame[3] = 180
+    return 6
+}
+
+@export("omen_bed")
+pub fn omen_bed(head: bool, occupied: bool, wake_distance_sq: f64) -> bool {
+    return head && !occupied && wake_distance_sq <= 1.1
+}
+
+// Stage plan for Last Guardian and The End Knows Your Name. 0 unavailable,
+// 1 base, 2 remember village, 3 distant village, 4/5 warning, 6 guards,
+// 7 bedside message, 8 Endermen. Plan = count, radius, turn, fall, duration,
+// stare, survivor, mirrored movement.
+@export("omen_chapter")
+pub fn omen_chapter(guardian: bool, stage: i32, forced: bool, normal: bool, in_end: bool, response: i32, mut plan: [i32]) -> i32 {
+    if plan.len() < 8 || stage < 1 || stage > 6 { return 0 }
+    let right_world = if !guardian && stage <= 2 { in_end } else { normal }
+    if !forced && !right_world { return 0 }
+    let fled = response == 2
+    let investigated = response == 1
+    if guardian {
+        if stage <= 3 { return stage }
+        if stage == 4 { return if fled { 5 } else { 4 } }
+        let turn: i32 = if fled { 12 } else if investigated { 46 } else { 30 }
+        plan[0] = 4
+        plan[1] = 4
+        plan[2] = turn
+        plan[3] = if stage == 6 { turn + 45 } else { 0 }
+        plan[4] = if stage == 6 { turn + 68 } else { 110 }
+        return 6
+    }
+    if stage == 4 { return 7 }
+    plan[0] = if stage >= 5 { 10 } else if stage == 2 { 2 } else { 1 }
+    plan[1] = if fled { 4 } else { 6 }
+    plan[5] = if stage == 6 { 34 } else { 60 }
+    plan[6] = if stage == 6 { 1 } else { 0 }
+    plan[7] = if investigated { 1 } else { 0 }
+    return 8
+}
+
+@export("omen_settlement")
+pub fn omen_settlement(second: bool, forced: bool, has_origin: bool, dx: f64, dz: f64, residents: i32) -> bool {
+    if forced { return true }
+    if second && has_origin && dx * dx + dz * dz < 9216.0 { return false }
+    return residents >= 2
+}
+
+// Output: 0 wait, 1 salute, 2 bell and pivot, 3 pivot, 4 track, 5 fall.
+// The pair of output slots denotes a single actor (or -1 for all) and angle.
+@export("omen_sentries")
+pub fn omen_sentries(tick: i32, turn: i32, fall: i32, mut pose: [i32]) -> i32 {
+    if pose.len() < 2 { return 0 }
+    if fall == 0 {
+        if tick < 24 || tick > 96 || tick % 24 != 0 { return 0 }
+        pose[0] = tick / 24 - 1
+        pose[1] = -22
+        return 1
+    }
+    if tick < turn || tick > fall { return 0 }
+    if tick == fall { return 5 }
+    if tick >= turn + 20 { return 4 }
+    pose[0] = -1
+    pose[1] = 9 * (tick - turn)
+    return if tick == turn { 2 } else { 3 }
+}
+
+// 0 invalid, 1 present, 2 hidden calls, 3 named visitor.
+@export("omen_gift")
+pub fn omen_gift(stage: i32) -> i32 {
+    if stage < 0 || stage > 4 { return 0 }
+    return if stage <= 2 { 1 } else { stage - 1 }
+}
+
+// Allay and Enderman standalone layouts. Bounds = minimum and maximum
+// participants, ground probe height/range, minimum separation squared,
+// and run length (Allays) or first burst tick (Endermen).
+@export("omen_cast")
+pub fn omen_cast(souls: bool, forced: bool, nether: bool, in_end: bool, walk_age: i32, on_sand: bool, mut bounds: [i32]) -> bool {
+    if bounds.len() < 6 { return false }
+    if souls {
+        if !forced && !(nether && walk_age <= 20 && on_sand) { return false }
+        bounds[0] = 3
+        bounds[1] = 5
+        bounds[2] = 2
+        bounds[3] = 1
+        bounds[4] = 2
+        bounds[5] = 84
+    } else {
+        if !forced && !in_end { return false }
+        bounds[0] = 10
+        bounds[1] = 10
+        bounds[2] = 3
+        bounds[3] = 2
+        bounds[4] = 1
+        bounds[5] = 60
+    }
+    return true
+}
+
+@export("omen_footing")
+pub fn omen_footing(souls: bool, forced: bool, soul_sand: bool) -> bool {
+    return !souls || forced || soul_sand
+}
+
+// One batch per search. Local positive angles rotate a look vector about Y.
+priv fn omen_place(x: f64, z: f64, angle: f64, radius: f64, index: u64, mut points: [f64]) {
+    let (s, c) = std.f64.sin_cos(angle)
+    points[index * 2] = radius * (c * x + s * z)
+    points[index * 2 + 1] = radius * (c * z - s * x)
+}
+
+@export("omen_candidates")
+pub fn omen_candidates(souls: bool, x: f64, z: f64, mut points: [f64]) -> i32 {
+    let count: u64 = if souls { 12 } else { 20 }
+    if points.len() < count * 2 { return 0 }
+    for i in 0..count {
+        if souls {
+            // Alternating spokes around the player.
+            omen_place(x, z, i.to_f64() * std.f64.PI * 5.0 / 6.0, 2.6, i, mut points)
+        } else {
+            // Stagger the ranks to keep the back row visible between heads.
+            let row = i / 5
+            let shift: f64 = if row % 2 == 0 { -0.055 } else { 0.055 }
+            let angle = ((i % 5).to_f64() - 2.0) * 0.22 + shift
+            omen_place(x, z, angle, 5.0 + row.to_f64() * 2.0, i, mut points)
+        }
+    }
+    return count.to_i32()
+}
+
+// A front scout, pair or ring. Twelve alternatives per slot let a formation
+// sidestep obstacles without losing its symmetry. The first slot faces front.
+@export("omen_formation")
+pub fn omen_formation(slot: i32, count: i32, radius: f64, x: f64, z: f64, mut points: [f64]) -> i32 {
+    if slot < 0 || slot >= count || points.len() < 24 { return 0 }
+    let base = if count == 2 {
+        if slot == 0 { -0.24 } else { 0.24 }
+    } else { slot.to_f64() * std.f64.TAU / count.to_f64() }
+    for i in 0..12 {
+        let shift: f64 = if i < 4 { 0.0 } else if i < 8 { 0.11 } else { -0.11 }
+        let step: f64 = match i % 4 {
+            0 => 0.0
+            1 => 1.0
+            2 => -1.0
+            _ => 2.0
+        }
+        omen_place(x, z, base + shift, radius + step, i, mut points)
+    }
+    return 12
+}
+
+// Input = inward x,z displacements from each spawn to the original player
+// position. Output = world x,y,z offsets per Allay. Return flags for song and
+// particles. All five actors share the same rise and reach envelopes.
+@export("omen_spirits")
+pub fn omen_spirits(tick: i32, inward: [f64], mut frame: [f64]) -> i32 {
+    let count = inward.len() / 2
+    if count > 5 || frame.len() < count * 3 || tick < 0 || tick > 84 { return -1 }
+    let t = tick.to_f64()
+    let rise = std.num.min(1.0, std.num.min(t, 84.0 - t) / 26.0)
+    let reach = 0.65 * std.num.max(0.0, std.f64.sin(std.f64.PI * (t - 24.0) / 36.0))
+    for i in 0..count {
+        let x = inward[i * 2]
+        let z = inward[i * 2 + 1]
+        let distance = std.num.max(0.001, std.f64.sqrt(x * x + z * z))
+        frame[i * 3] = reach * x / distance
+        frame[i * 3 + 1] = -0.6 + rise * (1.55 + 0.13 * std.f64.sin(0.2 * t + i.to_f64()))
+        frame[i * 3 + 2] = reach * z / distance
+    }
+    let song: i32 = if tick == 24 { 1 } else { 0 }
+    return if tick > 0 && tick % 4 == 0 { song + 2 } else { song }
+}
+
+// On tick zero the caller asks for a timeout. Then return a cue for the
+// formation (1 track, 2 burst, 3 burst and reveal, 4 update, 5 retire shards).
+@export("omen_apparition")
+pub fn omen_apparition(tick: i32, stare: i32, twin: bool) -> i32 {
+    if tick == 0 { return stare + (if twin { 90 } else { 12 }) }
+    let age = tick - stare
+    if age < 0 { return if tick % 2 == 0 { 1 } else { 0 } }
+    if age == 0 { return if twin { 3 } else { 2 } }
+    if age == 2 || age == 5 || age == 8 { return 4 }
+    if age == 12 { return 5 }
+    return 0
+}
+
+// Place each copy of the head half a block forward between the actor's arms.
+// When a player walks directly through an actor, retain its previous yaw.
+@export("omen_heads")
+pub fn omen_heads(eye_x: f64, eye_z: f64, anchors: [f64], mut frame: [f64]) -> bool {
+    let count = anchors.len() / 2
+    if count > 10 || frame.len() < count * 4 { return false }
+    for i in 0..count {
+        let dx = eye_x - anchors[i * 2]
+        let dz = eye_z - anchors[i * 2 + 1]
+        let length = std.f64.sqrt(dx * dx + dz * dz)
+        let at = i * 4
+        if length > 0.0001 {
+            frame[at] = dx * 0.53 / length
+            frame[at + 2] = dz * 0.53 / length
+            frame[at + 3] = -std.f64.atan2(dx, dz) * 180.0 / std.f64.PI
+        }
+        frame[at + 1] = 1.57
+    }
+    return true
+}
+
+// Six irregular fragments per actor, sampled only at interpolation boundaries.
+// Height bands cover the whole figure. Every trajectory has an outward impulse,
+// drag, lift, gravity and its own spin. Phase comes from one host random sample.
+// Frames are block translation, quaternion (xyzw) and edge length.
+// Solve all centered display pivots here for one call per keyframe.
+@export("omen_shards")
+pub fn omen_shards(age: i32, actors: i32, phase: f64, mut frame: [f64]) -> i32 {
+    if actors < 1 || actors > 10 || frame.len() < actors.to_u64() * 48 { return -1 }
+    let duration: i32 = match age {
+        0 => 0
+        2 => 3
+        5 => 3
+        8 => 4
+        _ => return -1
+    }
+    let t = (age + duration).to_f64() / 12.0
+    let outward = t * (2.0 - t)
+    for i in 0..actors.to_u64() * 6 {
+        let k = i.to_f64()
+        let spin = phase * std.f64.TAU + k * 2.39996323
+        let (s, c) = std.f64.sin_cos(spin)
+        let weight = 0.5 + 0.5 * std.f64.sin(k * 4.77 + phase * 7.0)
+        let distance = 0.09 + (0.65 + 0.48 * weight) * outward
+        let height = 0.5 + (i % 6).to_f64() * 0.35 + weight * 0.2
+        let at = i * 8
+        let y = height + (0.8 + weight) * t - 1.15 * t * t
+        let size = 0.01 + (0.13 + weight * 0.15) * (1.0 - t * t)
+        if !pose_frame(s * distance, y, c * distance, size, size, size,
+                spin + 2.1 * t, weight * 2.0 + s * 3.2 * t, c * (0.4 + t * 1.6),
+                mut frame[at..at + 7]) { return -1 }
+        frame[at + 7] = size
+    }
+    return duration
+}
+
+test "omen walk, stare, fall and chapter delivery" {
+    let pose: Vec<f64> = [0.0, 0.0, 0.0]
+    assert omen_witness(1, 3.0, 0.0, 0.0, mut pose) == 2
+    assert pose[1] > 0.129 && pose[1] < 0.131
+    for i in 2..32 {
+        assert omen_witness(i.to_i32(), 1.9, 0.0, 0.0, mut pose) == 3
+    }
+    assert omen_witness(32, 1.9, 0.0, 0.0, mut pose) == 4
+    assert omen_witness(33, 1.9, 0.0, 0.0, mut pose) == 5
+    let drop_frame: Vec<i32> = [0, 0, 0, 0]
+    assert omen_cat(2, 20, 32, 25.1, mut drop_frame) == 0
+    assert omen_cat(1, 20, 32, 25.0, mut drop_frame) == 4
+    assert drop_frame[2] == 0
+    assert omen_cat(2, 20, 32, 25.0, mut drop_frame) == 4
+    assert drop_frame[2] == 200
+}
+
+test "omen swarm formation and burst" {
+    let plan: Vec<i32> = Vec.filled(8, 0)
+    assert omen_chapter(false, 6, false, true, false, 1, mut plan) == 8
+    assert plan[0] == 10 && plan[5] == 34 && plan[6] == 1 && plan[7] == 1
+    assert omen_apparition(59, 60, false) == 0
+    assert omen_apparition(60, 60, false) == 2
+    assert omen_apparition(34, 34, true) == 3
+    let frame: Vec<f64> = Vec.filled(480, 0.0)
+    assert omen_shards(0, 10, 0.5, mut frame) == 0
+    assert frame[7] >= 0.14 && frame[479] >= 0.14
+    assert omen_shards(8, 10, 0.5, mut frame) == 4
+    assert frame[7] < 0.011 && frame[479] < 0.011
+    assert omen_shards(8, 11, 0.5, mut frame) == -1
+}

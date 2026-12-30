@@ -1,8 +1,8 @@
 name: HollowHours
-version: '1.2.1'
+version: '2.2.0'
 main: net.safirey.hollowhours.HollowHours
-api-version: '1.21.11'
-description: Twenty-nine scares and eleven persistent stories for Spigot 26.3
+api-version: '26.4'
+description: Forty-four scares and eleven persistent stories powered by Blood for Spigot 26.4.1
 commands:
   scare:
     description: Start a HollowHours encounter for an online player

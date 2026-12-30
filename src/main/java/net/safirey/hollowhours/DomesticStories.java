@@ -4,27 +4,23 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.function.IntPredicate;
 import org.bukkit.*;
+import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.type.Bed;
 import org.bukkit.entity.*;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.util.EulerAngle;
 import org.bukkit.util.Vector;
 
-/** Stories which follow the player back to the house. */
+/** Spigot bindings for the chapter plans in blood/domestic.blood. */
 final class DomesticStories {
     private DomesticStories() {}
+    private enum BesideBed { DOUBLE, SCARECROW, DROWNED }
 
     static boolean start(Chapter c) {
-        return switch(c.story) {
-            case REPLACEMENT -> replacement(c);
-            case SCARECROW -> scarecrow(c);
-            case PASSENGER -> passenger(c);
-            default -> false;
-        };
-    }
-
-    private static boolean replacement(Chapter c) {
-        return switch(c.stage) {
+        int[] message=new int[64];
+        int action=Blood.home_chapter(c.story.ordinal(),c.stage,c.responseCode(),c.forced,
+                Scene.night(c.e.world),message);
+        if(action<0) return c.sign(new String(message,0,-action).split("\\|",-1));
+        return switch(action) {
             case 1 -> c.base();
             case 2 -> {
                 if(!c.base()) yield false;
@@ -32,14 +28,15 @@ final class DomesticStories {
                     if(actor instanceof Mannequin) c.remember(actor.getLocation().getBlock().getLocation());
                 yield true;
             }
-            case 3 -> c.sign("You came", "home early.");
-            case 4 -> window(c,true);
-            case 5 -> routine(c);
-            case 6 -> {
-                if("flee".equals(c.response)) yield c.sign("Which one of","us is real?","","Stay away.");
-                if("investigate".equals(c.response)) yield c.sign("Which one of","us is real?","","Ask the wolf.");
-                yield c.sign("Which one of","us is real?");
-            }
+            case 3 -> window(c,true);
+            case 4 -> besideBed(c,BesideBed.DOUBLE);
+            case 5 -> window(c,false);
+            case 6 -> besideBed(c,BesideBed.SCARECROW);
+            case 7 -> wetSteps(c);
+            case 8 -> rain(c.e);
+            case 9 -> wetChest(c);
+            case 10 -> besideBed(c,BesideBed.DROWNED);
+            case 11 -> waiting(c);
             default -> false;
         };
     }
@@ -74,19 +71,16 @@ final class DomesticStories {
         return true;
     }
 
-    private static Location bed(Chapter c,boolean preferHome) {
-        Encounter e=c.e;
-        Location player=e.player.getLocation();
-        if(preferHome && !c.forced && c.origin!=null) {
-            if(!Scene.loaded(c.origin) || player.distanceSquared(c.origin)>100)
-                throw new Encounter.Unavailable("Return to the bed where the double slept.");
-            if(Tag.BEDS.isTagged(c.origin.getBlock().getType()))
-                return c.origin.getBlock().getLocation().add(.5,0,.5);
-        }
-        Location center=c.context!=null && Tag.BEDS.isTagged(c.context.getBlock().getType())
-                ? c.context : player;
+    private static Location bed(Chapter c,boolean walk) {
+        Location player=c.e.player.getLocation();
+        boolean loaded=c.origin!=null && Scene.loaded(c.origin);
+        boolean woke=c.context!=null && Scene.loaded(c.context) && Tag.BEDS.isTagged(c.context.getBlock().getType());
+        int radius=Blood.home_bed(walk,c.forced,c.origin!=null,loaded,loaded?player.distanceSquared(c.origin):0,
+                loaded && Tag.BEDS.isTagged(c.origin.getBlock().getType()),woke);
+        if(radius<0) throw new Encounter.Unavailable("Return to the bed where the double slept.");
+        if(radius==0) return c.origin.getBlock().getLocation().add(.5,0,.5);
         ArrayList<Location> nearby=new ArrayList<>();
-        Scene.nearby(center,center==player?7:2,b->{
+        Scene.nearby(woke?c.context:player,radius,b->{
             if(Tag.BEDS.isTagged(b.getType()) && b.getBlockData() instanceof Bed part
                     && part.getPart()==Bed.Part.HEAD && !part.isOccupied())
                 nearby.add(b.getLocation().add(.5,0,.5));
@@ -95,157 +89,189 @@ final class DomesticStories {
                 .orElseThrow(()->new Encounter.Unavailable("Stand near a free bed with clear ground beside it."));
     }
 
-    private static final int[][] SIDES={{1,0},{-1,0},{0,1},{0,-1}};
-
-    // Pick a short, straight walk within sight. The double never opens or changes real containers.
-    private static boolean routine(Chapter c) {
+    // Blood requests floor and visibility samples, one tile at a time.
+    private static boolean besideBed(Chapter c,BesideBed scene) {
         Encounter e=c.e;
-        Location pillow=bed(c,true);
-        Location eye=e.player.getEyeLocation();
-        for(int[] side:SIDES) {
-            Location start=pillow.clone().add(side[0],0,side[1]);
-            if(!Scene.floor(start,2) || !Scene.sight(eye,start.clone().add(0,1.5,0))) continue;
-            for(int[] direction:SIDES) {
-                Vector step=new Vector(direction[0],0,direction[1]);
-                Location end=start.clone();
-                for(int i=1;i<=4;i++) {
-                    Location next=end.clone().add(step);
-                    if(!Scene.floor(next,2) || !Scene.sight(eye,next.clone().add(0,1.5,0))) break;
-                    end=next;
-                }
-                if(end.distanceSquared(start)<1) continue;
-                e.watch(pillow);
-                return chores(c,start.setDirection(step),end);
-            }
+        boolean walk=scene==BesideBed.DOUBLE;
+        Location pillow=bed(c,walk);
+        Location player=e.player.getLocation(),eye=e.player.getEyeLocation();
+        int[] path=new int[7];
+        int result=Blood.home_probe(walk,false,0,path);
+        while(result<0) {
+            Location tile=pillow.clone().add(path[0],0,path[1]);
+            boolean clear=Scene.floor(tile,2) && Scene.sight(eye,tile.clone().add(0,walk?1.5:1.55,0));
+            result=Blood.home_probe(walk,clear,tile.distanceSquared(player),path);
         }
-        throw new Encounter.Unavailable("Leave two adjacent, visible walking spaces beside the bed.");
+        if(result==0) throw new Encounter.Unavailable(walk
+            ?"Leave two adjacent, visible walking spaces beside the bed."
+            :"Leave a visible two-block-high space beside the pillow.");
+        e.watch(pillow);
+        Location start=Scene.surface(pillow.clone().add(path[0],0,path[1]));
+        if(result==1) return bedside(c,scene==BesideBed.SCARECROW,start);
+        Location end=Scene.surface(pillow.clone().add(path[2],0,path[3]));
+        return chores(c,start,end,result);
     }
 
-    private static boolean chores(Chapter c,Location from,Location to) {
+    // The double never opens or changes real containers.
+    private static boolean chores(Chapter c,Location from,Location to,int limit) {
         Encounter e=c.e;
-        Mannequin actor=copy(e,from,true);
         Vector route=to.toVector().subtract(from.toVector());
-        int duration=(int)Math.round(10*route.length());
+        from.setDirection(route);
+        Mannequin actor=copy(e,from,true);
         Location work=to.clone().add(route.clone().normalize()).add(0,.5,0);
         Location home=from.clone().add(0,1,0);
-        return e.run(2*duration+72,t->{
-            int returning=t-duration-45;
-            if(t<=duration || returning>0 && returning<=duration) {
-                double d=t<=duration?(double)t/duration:1-(double)returning/duration;
-                Location next=from.clone().add(route.clone().multiply(d));
-                if(returning>0) next.setYaw(next.getYaw()+180);
-                if(!Scene.floor(next,2) || !actor.teleport(next)) return false;
-                if(t%6==1) e.sound(next,"minecraft:block.wood.step",.9f);
-            } else if(returning<=0) {
-                Scene.face(actor,work);
-                if(returning==-35 || returning==-25) {
-                    actor.swingMainHand();
-                    e.sound(to,"minecraft:item.bundle.insert",.8f);
+        double[] pose=new double[3];
+        int response=c.responseCode();
+        return e.run(limit,t->{
+            int action=Blood.home_chores(t,limit,response,pose);
+            switch(action) {
+                case 1 -> {
+                    Location next=from.clone().add(route.clone().multiply(pose[0]));
+                    next.setYaw(from.getYaw()+(float)pose[1]);
+                    if(!Scene.floor(next,2) || !actor.teleport(next)) return false;
+                    if(pose[2]>0) e.sound(next,"minecraft:block.wood.step",(float)pose[2]);
                 }
-            } else {
-                if("flee".equals(c.response)) return false;
-                Scene.face(actor,"investigate".equals(c.response)?e.player.getEyeLocation():home);
+                case 2,3 -> {
+                    Scene.face(actor,work);
+                    if(action==3) {
+                        actor.swingMainHand();
+                        e.sound(to,"minecraft:item.bundle.insert",.8f);
+                    }
+                }
+                case 4 -> Scene.face(actor,home);
+                case 5 -> Scene.face(actor,e.player.getEyeLocation());
+                default -> { return false; }
             }
             return true;
         });
     }
 
-    private static boolean scarecrow(Chapter c) {
-        return switch(c.stage) {
-            case 1,2,3,5 -> c.base();
-            case 4 -> window(c,false);
-            case 6 -> bedside(c,true);
-            default -> false;
-        };
-    }
-
-    private static boolean bedside(Chapter c,boolean pumpkin) {
+    private static boolean bedside(Chapter c,boolean pumpkin,Location feet) {
         Encounter e=c.e;
-        if(!pumpkin && !c.forced && !Scene.night(e.world)) return false;
-        Location pillow=bed(c,false);
-        for(int[] side:SIDES) {
-            Location feet=pillow.clone().add(side[0],0,side[1]);
-            if(!Scene.floor(feet,2) || feet.distanceSquared(e.player.getLocation())<.65
-                    || !Scene.sight(e.player.getEyeLocation(),feet.clone().add(0,1.55,0))) continue;
-            feet.setDirection(e.player.getLocation().toVector().subtract(feet.toVector()).setY(0));
-            e.watch(pillow);
-            if(!pumpkin) {
-                Drowned visitor=e.spawn(feet,Drowned.class,d->d.setAdult());
-                e.sound(feet,"minecraft:entity.drowned.ambient_water",.63f);
-                return e.run(88,t->{
-                    Scene.face(visitor,e.player.getEyeLocation());
-                    if(t%6==0) e.world.spawnParticle(Particle.FALLING_WATER,visitor.getEyeLocation(),4,.25,.13,.25,0);
-                    return true;
-                });
-            }
-            boolean turned="investigate".equals(c.response);
-            if(turned) feet.setYaw(feet.getYaw()+180);
-            ArmorStand figure=e.spawn(feet,ArmorStand.class,a->{
-                a.setArms(true);
-                a.setBasePlate(false);
-                a.setMarker(true);
-                a.getEquipment().setHelmet(new ItemStack(Material.CARVED_PUMPKIN));
-                a.getEquipment().setChestplate(new ItemStack(Material.LEATHER_CHESTPLATE));
-                a.setLeftArmPose(new EulerAngle(0,0,-1.45));
-                a.setRightArmPose(new EulerAngle(0,0,1.45));
-            });
-            return e.run("flee".equals(c.response)?120:80,t->{
-                if(turned && t<25) {
-                    if(t>=12) figure.setRotation(feet.getYaw()+180f*(t-12)/12,0);
-                } else Scene.face(figure,e.player.getEyeLocation());
-                if(t==1 || t==24) e.world.playSound(feet,"minecraft:block.wood.hit",SoundCategory.AMBIENT,.65f,.5f);
+        int response=c.responseCode();
+        float startYaw=bearing(feet,e.player);
+        double[] pose=new double[1];
+        int limit=Blood.home_visitor(pumpkin,response,0,startYaw,startYaw,pose);
+        feet.setYaw((float)pose[0]);
+        if(!pumpkin) {
+            Drowned visitor=e.spawn(feet,Drowned.class,Drowned::setAdult);
+            e.sound(feet,"minecraft:entity.drowned.ambient_water",.63f);
+            return e.run(limit,t->{
+                Scene.face(visitor,e.player.getEyeLocation());
+                if(Blood.home_visitor(false,response,t,startYaw,0,pose)==2)
+                    e.world.spawnParticle(Particle.FALLING_WATER,visitor.getEyeLocation(),4,.25,.13,.25,0);
                 return true;
             });
         }
-        throw new Encounter.Unavailable("Leave a visible two-block-high space beside the pillow.");
+        Creatures.Scarecrow figure=Creatures.figure(e,feet);
+        return e.run(limit,t->{
+            int cue=Blood.home_visitor(true,response,t,startYaw,bearing(feet,e.player),pose);
+            if(!figure.turn((float)pose[0])) return false;
+            if(cue==1) e.world.playSound(feet,"minecraft:block.wood.hit",SoundCategory.AMBIENT,.65f,.5f);
+            return true;
+        });
     }
 
-    private static boolean passenger(Chapter c) {
+    private static float bearing(Location from,Player player) {
+        Vector to=player.getLocation().toVector().subtract(from.toVector()).setY(0);
+        return to.lengthSquared()==0?from.getYaw():from.clone().setDirection(to).getYaw();
+    }
+
+    private static boolean wetSteps(Chapter c) {
         Encounter e=c.e;
-        return switch(c.stage) {
-            case 1 -> c.base();
-            case 2 -> {
-                if(!c.forced && (e.player.isInsideVehicle() || e.player.isInWater()
-                        || !e.player.getLocation().subtract(0,.2,0).getBlock().getType().isSolid())) yield false;
-                if(!c.base()) yield false;
-                IntPredicate footsteps=e.advance;
-                yield e.run(e.limit,t->{
-                    if(t%4==1) {
-                        Location at=e.player.getLocation();
-                        at.subtract(Scene.flat(at).multiply(.7+e.get("distance")*Math.max(0,1.0-(double)t/e.limit)));
-                        if(Scene.loaded(at)) {
-                            e.sound(at,"minecraft:block.mud.step",.78f);
-                            e.world.spawnParticle(Particle.SPLASH,at,6,.16,.03,.16,.025);
-                        }
-                    }
-                    return footsteps.test(t);
-                });
+        Location floor=e.player.getLocation().subtract(0,.2,0);
+        if (Scene.coverLift(floor)>0) floor.subtract(0,1,0);
+        if(!Blood.home_dry(c.forced,e.player.isInsideVehicle(),e.player.isInWater(),
+                Scene.loaded(floor) && Scene.solid(floor.getBlock()))) return false;
+        ArrayList<Print> prints=new ArrayList<>();
+        int[] sequence={0};
+        return Hauntings.pursuit(e,e.plugin.history(e.player),c.forced,at->{
+            prints.removeIf(print->!print.advance(e));
+            int index=sequence[0]++;
+            if(!Scene.loaded(at)) return;
+            e.sound(at,"minecraft:block.mud.step",.78f);
+            e.world.spawnParticle(Particle.SPLASH,at,6,.16,.03,.16,.025);
+            Print step=new Print(at,index);
+            if(step.advance(e)) prints.add(step);
+        });
+    }
+
+    /** Temporary heel and toe tiles. Only the displays' block data changes. */
+    private static final class Print {
+        final Location at;
+        final int sequence;
+        final Vector forward;
+        final double[] pose=new double[12];
+        int age;
+        BlockDisplay heel,toe;
+
+        Print(Location step,int sequence) {
+            at=step.clone();
+            at.setY(at.getBlockY());
+            forward=Scene.flat(at);
+            this.sequence=sequence;
+        }
+
+        boolean advance(Encounter e) {
+            Ageable ice=(Ageable)Material.BRITTLE_ICE.createBlockData();
+            int cracks=Blood.home_print(sequence,age++,ice.getMaximumAge(),forward.getX(),
+                    forward.getZ(),at.getYaw(),pose);
+            if(cracks<0 || (heel!=null && (!heel.isValid() || !toe.isValid()))
+                    || !supported(pose[0],pose[1]) || !supported(pose[2],pose[3])) {
+                if(heel!=null) {
+                    e.retireProp(heel);
+                    e.retireProp(toe);
+                }
+                return false;
             }
-            case 3 -> rain(e);
-            case 4 -> {
-                if(!c.base()) yield false;
-                IntPredicate rummage=e.advance;
-                yield e.run(e.limit,t->{
-                    if(t==2 || t==32) e.sound(e.player.getLocation(),"minecraft:entity.drowned.ambient_water",.65f);
-                    return rummage.test(t);
-                });
+            ice.setAge(cracks);
+            if(heel==null) {
+                heel=Displays.block(e,at,ice);
+                toe=Displays.block(e,at,ice);
+            } else {
+                heel.setBlock(ice);
+                toe.setBlock(ice);
             }
-            case 5 -> bedside(c,false);
-            case 6 -> waiting(c);
-            default -> false;
-        };
+            double heelY=pose[9]+Scene.coverLift(at.clone().add(pose[0],0,pose[1]));
+            double toeY=pose[9]+Scene.coverLift(at.clone().add(pose[2],0,pose[3]));
+            Displays.pose(heel,pose[0],heelY,pose[1],pose[4],pose[8],pose[5],pose[10],0,0,(int)pose[11]);
+            Displays.pose(toe,pose[2],toeY,pose[3],pose[6],pose[8],pose[7],pose[10],0,0,(int)pose[11]);
+            return true;
+        }
+
+        private boolean supported(double dx,double dz) {
+            Location surface=at.clone().add(dx,0,dz),below=surface.clone().subtract(0,1,0);
+            return Scene.loaded(surface) && Scene.loaded(below) && Scene.open(surface.getBlock())
+                    && Scene.solid(below.getBlock()) && (below.getBlock().getType().isOccluding()
+                    || below.getBlock().getType()==Material.SNOW);
+        }
+    }
+
+    private static boolean wetChest(Chapter c) {
+        if(!c.base()) return false;
+        Encounter e=c.e;
+        IntPredicate rummage=e.advance;
+        return e.run(e.limit,t->{
+            if(Blood.home_chest_voice(t)) e.sound(e.player.getLocation(),"minecraft:entity.drowned.ambient_water",.65f);
+            return rummage.test(t);
+        });
     }
 
     private static boolean rain(Encounter e) {
         Location drop=e.player.getEyeLocation();
-        while(Scene.loaded(drop) && drop.getBlock().getType().isAir()
-                && drop.getY()-e.player.getEyeLocation().getY()<7) drop.add(0,1,0);
-        if(!Scene.loaded(drop) || !drop.getBlock().getType().isSolid())
-            throw new Encounter.Unavailable("Stand beneath a solid ceiling within seven blocks.");
+        int limit, height=0;
+        while(true) {
+            var block=Scene.loaded(drop)?drop.getBlock():null;
+            limit=Blood.home_roof(height,block!=null && Scene.open(block),block!=null && Scene.solid(block));
+            if(limit>=0) break;
+            drop.add(0,1,0);
+            height++;
+        }
+        if(limit==0) throw new Encounter.Unavailable("Stand beneath a solid ceiling within seven blocks.");
         drop.setY(drop.getBlockY()-.06);
         e.watch(drop);
-        return e.run(110,t->{
-            if(t%13==1) {
+        return e.run(limit,t->{
+            if(Blood.home_drip(t)) {
                 e.world.spawnParticle(Particle.FALLING_WATER,drop,5,.32,0,.32,0);
                 e.sound(drop,"minecraft:block.pointed_dripstone.drip_water",.8f);
             }
@@ -253,22 +279,25 @@ final class DomesticStories {
         });
     }
 
-    // Start as soon as the player is seated. There is no splash this time.
     private static boolean waiting(Chapter c) {
         Encounter e=c.e;
-        if(!(e.player.getVehicle() instanceof Boat boat) || boat instanceof ChestBoat
-                || boat.getPassengers().size()!=1 || !boat.getPassengers().contains(e.player))
+        if(!(e.player.getVehicle() instanceof Boat boat))
             throw new Encounter.Unavailable("Sit alone in a regular boat with a free seat.");
+        var occupants=boat.getPassengers();
+        int gear=Blood.home_passenger(boat instanceof ChestBoat,occupants.size(),occupants.contains(e.player),
+                c.responseCode());
+        if(gear==0) throw new Encounter.Unavailable("Sit alone in a regular boat with a free seat.");
         Drowned rider=e.spawn(boat.getLocation(),Drowned.class,d->{
             d.setAdult();
-            if("investigate".equals(c.response)) d.getEquipment().setHelmet(e.head());
-            if("flee".equals(c.response)) d.getEquipment().setItemInMainHand(new ItemStack(Material.OAK_BOAT));
+            if(gear==2) d.getEquipment().setHelmet(e.head());
+            if(gear==3) d.getEquipment().setItemInMainHand(new ItemStack(Material.OAK_BOAT));
         });
         if(!boat.addPassenger(rider)) return false;
         return e.run(e.ticks("duration"),t->{
-            if(e.player.getVehicle()!=boat || rider.getVehicle()!=boat) return false;
+            int action=Blood.home_rider(t,e.player.getVehicle()==boat,rider.getVehicle()==boat);
+            if(action==0) return false;
             Scene.face(rider,e.player.getEyeLocation());
-            if(t==28) e.sound(rider.getLocation(),"minecraft:entity.drowned.ambient_water",.5f);
+            if(action==2) e.sound(rider.getLocation(),"minecraft:entity.drowned.ambient_water",.5f);
             return true;
         });
     }

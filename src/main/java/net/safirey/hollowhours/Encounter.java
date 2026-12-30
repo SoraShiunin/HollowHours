@@ -56,7 +56,7 @@ final class Encounter {
             creature.setPersistent(false);
             creature.setSilent(true);
             creature.setCollidable(false);
-            creature.setInvulnerable(kind!=Scare.FORGOTTEN_MINER);
+            creature.setInvulnerable(!Blood.hour_miner(kind.ordinal(),hit));
             creature.setGravity(false);
             if (creature instanceof Mob mob) {
                 mob.setCanPickupItems(false);
@@ -93,12 +93,20 @@ final class Encounter {
         }
     }
     final Set<Entity> props=new HashSet<>();
+    void retireProp(Entity prop) {
+        if (props.remove(prop)) {
+            plugin.actors.remove(prop.getUniqueId(),this);
+            prop.remove();
+        }
+    }
+
     <T extends Entity> T prop(Location at,Class<T> type,Consumer<T> prepare) {
         T result=world.spawn(at,type,entity->{
             entity.setPersistent(false);
             entity.setInvulnerable(true);
             entity.setSilent(true);
             entity.setGravity(false);
+            entity.getPersistentDataContainer().set(plugin.temporary,PersistentDataType.BYTE,(byte)1);
             prepare.accept(entity);
         });
         if(!result.isValid()) {
@@ -107,10 +115,6 @@ final class Encounter {
         }
         props.add(result);
         plugin.actors.put(result.getUniqueId(),this);
-        cleanup.add(()->{
-            plugin.actors.remove(result.getUniqueId());
-            result.remove();
-        });
         return result;
     }
     static final class Unavailable extends RuntimeException {
@@ -119,12 +123,19 @@ final class Encounter {
 
     void tick() {
         if (closed) return;
-        if (hit || !player.isOnline() || player.isDead() || player.getWorld()!=world
-                || entities.stream().anyMatch(e->!e.isValid() || e.getWorld()!=world)) {
+        boolean intact=true;
+        for (Entity actor:entities) {
+            if (!actor.isValid() || actor.getWorld()!=world) { intact=false; break; }
+        }
+        if (intact) for (Entity prop:props) {
+            if (!prop.isValid() || prop.getWorld()!=world) { intact=false; break; }
+        }
+        if (!Blood.hour_alive(hit,player.isOnline(),player.isDead(),player.getWorld()==world,intact)) {
             close(); return;
         }
         if(chapter!=null) chapter.observe();
-        if (!advance.test(++age) || age>=limit) close();
+        age++;
+        if (!Blood.hour_advance(advance.test(age),age,limit)) close();
     }
     void close() {
         if (closed) return;
@@ -134,6 +145,10 @@ final class Encounter {
             plugin.actors.remove(e.getUniqueId());
             try { e.remove(); }
             catch (RuntimeException error) { plugin.error(kind.id+" entity removal",error); }
+        }
+        for (Entity prop : List.copyOf(props)) {
+            try { retireProp(prop); }
+            catch (RuntimeException error) { plugin.error(kind.id+" display removal",error); }
         }
         for (Runnable action:cleanup) {
             try { action.run(); }
