@@ -8,6 +8,10 @@ You stop mining. The pickaxe on the other side of the wall keeps going.
 
 HollowHours adds **44 configurable scares** and **11 persistent stories** to Minecraft Java servers running **Spigot 26.4.1 and Java 25**. A scarecrow moves when you look away. Something boards your boat at night. Your torches go out one by one. Everything uses vanilla mobs, blocks, sounds and particles, so players can join without a client mod or resource pack.
 
+## Gameplay trailer
+
+https://github.com/user-attachments/assets/7a65107f-c41b-4822-9d7b-51027f1de0d9
+
 [Build the JAR](#build-from-source) · [Blood source and bridge](BLOOD.md) · [Install](#installation) · [Browse the scares](#scare-reference) · [Story stages and commands](STORIES.md) · [Default settings](src/main/resources/config.yml) · [MIT license](LICENSE)
 
 **Before you play** — The Forgotten Miner can kill any nearby player. The Last Torch temporarily removes real blocks, which can affect light, nearby block updates and mob spawns. Use a disposable world or a backup for the first run. If you have region protection plugins, check their behavior before enabling The Last Torch in protected builds. HollowHours does not integrate with claim systems.
