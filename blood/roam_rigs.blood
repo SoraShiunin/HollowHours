@@ -1,0 +1,259 @@
+namespace hollow
+
+// Roaming roots are live mob feet. Distance drives the alternating support
+// leg, so pausing, slowing down and a blocked path don't spin up a walk cycle.
+// Pose 0 travels, 1 performs a habitat action, 2 watches, 8 flees or pursues.
+// Ticks for the special poses are relative to the start of the action.
+@derive(Copy)
+priv struct RoamRig {
+    pose: i32
+    tick: i32
+    step: f64
+    swing: f64
+    motion: f64
+    habit: f64
+    alert: f64
+    rush: f64
+    breath: f64
+}
+
+priv fn roam_bell(v: Vision, r: RoamRig, mut rows: [f64]) -> i32 {
+    // Listen to the bronze. Its clapper swings later than the crown.
+    let t = r.tick.to_f64()
+    let ring = 0.19*std.f64.sin(0.134*t)*r.habit
+    let shift = -0.07*r.swing
+    let rise = 0.017*r.breath-0.058*r.swing.abs()
+    let cant = 0.11*r.step+ring+0.12*r.habit
+    let strike = 0.39*r.swing+0.54*std.f64.sin(0.134*t-0.73)*r.habit
+    let bow = 0.37*r.habit+0.16*r.rush
+    light_keeper(mut rows, v, v.face, 0.0, shift, rise, bow, cant, strike,
+                 0.34*r.step, -0.34*r.step, 0.17*std.num.max(0.0, r.swing),
+                 0.17*std.num.max(0.0, -r.swing))
+    27
+}
+
+priv fn roam_light(v: Vision, r: RoamRig, mut rows: [f64]) -> i32 {
+    // Rows 18..27 stay in the cage. From tick 35 the host can retain them
+    // at this contact while the hand releases and the carrier walks away.
+    let put = if r.pose == 5 { fig_ease(r.tick, 3, 32) } else { 0.0 }
+    let release = if r.pose == 5 { fig_ease(r.tick, 35, 12) } else { 0.0 }
+    let dip = put-release
+    let sway = -0.052*r.swing
+    let shoulder = 1.89-0.044*r.step.abs()-0.35*dip+0.014*r.breath
+    let chest = 0.04+0.32*dip+0.10*r.rush
+    light_cuirass(mut rows, v, 0.0, sway, r.swing, r.step, shoulder, chest, 0.27*dip)
+    if r.pose == 6 {
+        // The glass is black for six ticks. The same two sockets as the
+        // ordinary reveal then appear in the cage above the empty collar.
+        for i in 0..2 {
+            let side = if i == 0 { -1.0 } else { 1.0 }
+            light_arm(mut rows, v, 12+3*i, side, sway+side*0.302, shoulder, chest,
+                      sway+side*0.42, shoulder-1.071, chest+0.115)
+        }
+        let tilt = 0.26*fig_ease(r.tick,6,5)
+        let face = fig_pivot(sway,shoulder+0.889,chest,v.face,0.0,tilt)
+        light_cage(mut rows,v,face,r.tick)
+        return 28
+    }
+    let carried = 1.0-put
+    let inspect = r.habit+0.28*r.alert
+    let x = carried*(sway+0.674-0.414*inspect) + 0.625*put
+    let y = carried*(shoulder-0.714+0.79*inspect) + 0.665*put
+    let z = carried*(chest+0.216+0.15*r.step+0.36*inspect) + 0.515*put
+    let reach = 1.0-release
+    light_arm(mut rows, v, 15, 1.0, sway+0.302, shoulder, chest,
+              reach*x+release*(sway+0.415), reach*y+release*(shoulder-1.071),
+              reach*z+release*(chest+0.112+0.23*r.step))
+    light_arm(mut rows, v, 12, -1.0, sway-0.302, shoulder, chest,
+              sway-0.389+0.39*inspect, shoulder-1.086+0.85*inspect+0.22*dip,
+              chest+0.111+0.40*inspect-0.211*r.step)
+    let roll = 0.087*std.f64.sin(0.23*r.tick.to_f64())-0.08*r.swing
+    let lamp = fig_pivot(x, y, z, v.face*0.41*carried, -0.19*r.step*carried, roll*carried)
+    light_cage(mut rows, v, lamp, -1)
+    28
+}
+
+priv fn roam_puppet(view: Vision, r: RoamRig, mut rows: [f64]) -> i32 {
+    // A fallen doll's strings are already cut. Through tick 66 the shoulders,
+    // wrists, hips and feet stay down while the mask alone turns and lights up.
+    let fallen = r.pose == 3
+    let prone = if fallen { 1.0-fig_ease(r.tick, 67, 25) } else { 0.0 }
+    let turn = if fallen { fig_ease(r.tick, 40, 26) } else { 1.0 }
+    let walk = 1.0-prone
+    let step = r.step*walk
+    let swing = r.swing*walk
+    let hitch = r.habit*(fig_ease(r.tick%61, 8, 6)-fig_ease(r.tick%61, 24, 21))
+    let sag = 0.34*hitch+0.09*std.num.max(0.0, swing)
+    let rig = PuppetForm {
+        x: 0.043*swing, z: 0.0, hip: 0.98-0.79*prone-sag
+        lean: 0.06+1.29*prone+0.72*hitch+walk*(0.17*r.motion+0.19*r.rush)
+        nod: 1.33*(1.0-turn)+(0.10+view.pitch*0.47+0.42*hitch)*turn
+        cant: -0.44*(1.0-turn)+turn*(0.21+0.31*hitch-0.15*step)
+        yaw: -0.82*(1.0-turn)+view.face*turn
+        jaw: 0.047*turn+0.051*step.abs(), crumple: hitch, grab: r.rush*0.45
+        hang: 0.0, rise: 0.0, step, swing
+        fall: if fallen { 1.0 } else { 0.0 }
+        bar_y: if fallen { 0.08 } else { 3.65-0.11*hitch+0.021*r.breath }
+        prone
+    }
+    let cue: [f64; 12] = [0.0; 12]
+    thread_body(view, rig, mut cue, mut rows)
+    28
+}
+
+priv fn roam_widow(v: Vision, r: RoamRig, mut rows: [f64]) -> i32 {
+    // The hem bunches on the snow. Sobs move the two hands up the veil.
+    let kneel = r.habit
+    let sob = std.f64.sin(0.42*r.tick.to_f64())*kneel
+    let y = 0.075+0.022*r.breath+0.015*sob-0.62*kneel
+    let train = 0.12+0.03*r.breath+0.21*r.motion+0.09*r.rush
+    let grip = 0.47*r.alert+0.92*kneel+0.07*sob
+    widow_body(mut rows, v, y, 0.0, train, r.breath, 0.0, 0.0, grip, 0.0, 0.0, 48, kneel)
+    28
+}
+
+priv fn roam_moult(v: Vision, r: RoamRig, mut rows: [f64]) -> i32 {
+    // Keep the original inner skeleton sealed in both halves of the husk.
+    // The sleeves swing opposite the shins. A bent right arm exposes the
+    // bony fingers when the creature claws at the seam in its chest.
+    let state: [f64; 16] = [0.0; 16]
+    let cue: [f64; 12] = [0.0; 12]
+    let count = fig_the_moult(v, mut state, mut cue, mut rows)
+    let rasp = 0.10*std.f64.sin(0.64*r.tick.to_f64())*r.habit
+    let split = 0.027*r.habit
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let row = 10+5*i
+        let outer = 20+4*i
+        let theta = 0.285*s*r.step
+        let (sine, cosine) = std.f64.sin_cos(theta)
+        let sole = 0.17*std.num.max(0.0, -s*r.swing)
+        let length = (1.18-sole-0.28*sine.abs())/cosine
+        moult_leg(mut rows, v, row, s, 1.083, 0.0, r.step, r.swing)
+        fig_box(mut rows, v, outer, 1, 0.166*s, 1.18-0.5*length*cosine,
+                -0.5*length*sine, 0.286, length, 0.56, 0.0, theta, 0.0)
+        fig_box(mut rows, v, outer+2, 4, s*(0.142+split), 2.245+0.009*r.breath,
+                0.0, 0.289, 0.518, 0.563, 0.35*v.face, 0.0, -s*0.07*r.habit)
+        let grip = if i == 1 { r.habit } else { 0.0 }
+        let roll = -0.26*s*r.step
+        let (a,b) = std.f64.sin_cos(roll-0.54*grip)
+        let ex = s*(0.424+0.12*grip)
+        let ey = 1.974-0.57*b
+        let ez = 0.028-0.57*a
+        let wx = ex-0.37*grip
+        let wy = ey-0.53*b+(0.76+rasp)*grip
+        let wz = ez-0.53*a-0.21*grip
+        fig_bone(mut rows, v, outer+3, 1, 0.424*s, 1.974, 0.028,
+                 ex, ey-0.56*b*(1.0-grip), ez-0.56*a*(1.0-grip), 0.195, 0.348)
+        fig_bone(mut rows, v, row+2, 8, 0.424*s, 1.974, 0.028, ex, ey, ez, 0.089, 0.103)
+        fig_bone(mut rows, v, row+3, 6, ex, ey, ez, wx, wy, wz, 0.082, 0.095)
+        fig_bone(mut rows, v, row+4, 8, wx, wy, wz,
+                 wx-s*(0.032+0.105*grip), wy-0.18, wz+0.052-0.106*grip, 0.066, 0.062)
+    }
+    count
+}
+
+priv fn roam_guest(v: Vision, r: RoamRig, mut rows: [f64]) -> i32 {
+    let salute = if r.pose == 4 { fig_ease(r.tick, 0, 18)-fig_ease(r.tick, 40, 20) } else { 0.0 }
+    let graze = r.habit*(0.969+0.031*std.f64.sin(0.23*r.tick.to_f64()))
+    let bow = salute+graze
+    let yaw = std.f64.clamp(v.face, -0.58, 0.58)*(1.0-bow)+0.23*graze*r.breath
+    let pitch = 0.135+1.30*bow+0.052*r.step+0.28*v.pitch*(1.0-bow)
+    refl_guest(v, 0.0, bow, r.rush, r.step, r.swing, yaw, pitch, r.rush > 0.0, graze, mut rows)
+    28
+}
+
+priv fn roam_negative(v: Vision, r: RoamRig, mut rows: [f64]) -> i32 {
+    // When the echo breaks, the rim turns before its hand starts to point.
+    let lead = if r.pose == 6 { fig_ease(r.tick, 0, 8) } else { 0.0 }
+    let point = lead*fig_ease(r.tick, 34, 12)
+    let snap = lead*fig_ease(r.tick, 46, 4)
+    let twist = 0.79*lead+0.74*point+0.16*r.habit*r.breath
+    let anticipate = lead*(1.0-fig_ease(r.tick, 12, 8))
+    let jump = std.num.max(0.0, v.lift)*(1.0-lead)
+    let crouch = std.num.max(0.0, -v.lift)*(1.0-lead)+0.78*anticipate
+    let face = v.face*(1.0-0.42*lead)+0.49*point
+    let chin = v.pitch*(1.0-lead)-0.25*point+0.18*anticipate
+    let rim = refl_negative(v, 0.0, r.motion, r.step, r.swing, face, chin, crouch, jump,
+                          twist, point, snap, lead, mut rows)
+    if rim.y > 0.0 { 26 } else { 0 }
+}
+
+// As in figure_tick, pose rows are material, XYZ size, XYZ translation,
+// and quaternion XYZW. The Walker uses its original woodland palette.
+// Relative head angles are radians. The Negative uses negative lift for crouch.
+@export("roam_pose")
+pub fn roam_pose(kind: i32, pose: i32, tick: i32, stride: f64, motion: f64, yaw: f64,
+                 head: f64, pitch: f64, lift: f64, mut rows: [f64]) -> i32 {
+    if tick < 0 || pose < 0 || pose > 8 || rows.len() < 308 { return 0 }
+    let span = roam_foot_span(kind)
+    if span == 0.0 { return 0 }
+    let (step, swing) = fig_stride(std.f64.clamp(stride, 0.0, 1000000.0), span)
+    let move_amount = std.f64.clamp(motion, 0.0, 1.0)
+    let r = RoamRig {
+        tick, pose, step: step*move_amount, swing: swing*move_amount, motion: move_amount
+        habit: if pose == 1 { fig_ease(tick, 0, 16)*(1.0-move_amount) } else { 0.0 }
+        alert: if pose == 2 { fig_ease(tick, 0, 5) } else { 0.0 }
+        rush: if pose == 8 { 1.0 } else { 0.0 }
+        breath: std.f64.sin(0.101*tick.to_f64())
+    }
+    let turn = std.f64.clamp(head, -1.32, 1.32)
+    if kind == 22 {
+        let fold = if pose == 7 { fig_ease(tick, 0, 10) } else { 0.0 }
+        let tilt = 0.057*r.breath+0.34*r.alert+0.15*r.habit
+        let lean = 0.044+0.22*r.rush+0.18*r.habit
+        return walker_pose(0.0, 0.0, yaw, yaw+turn+0.38*r.habit*r.breath,
+                           tilt, lean, fold, r.step, r.swing, mut rows)
+    }
+    let (forward_x, forward_z) = std.f64.sin_cos(yaw)
+    let v = fig_sample(0)
+    v.fx = forward_x
+    v.fz = forward_z
+    v.yaw = yaw
+    v.face = turn
+    v.pitch = std.f64.clamp(pitch, -0.82, 0.82)
+    v.lift = std.f64.clamp(lift, -1.0, 1.25)
+    if kind == 36 && pose == 3 { v.tick = if tick < 48 { 50 } else { 75 } }
+    if kind == 43 { v.tick = if pose == 6 { 48+std.num.min(tick, 60) } else { tick%47 } }
+    match kind {
+        34 => roam_bell(v, r, mut rows),
+        35 => roam_light(v, r, mut rows),
+        36 => roam_puppet(v, r, mut rows),
+        38 => roam_widow(v, r, mut rows),
+        39 => roam_moult(v, r, mut rows),
+        42 => roam_guest(v, r, mut rows),
+        43 => roam_negative(v, r, mut rows),
+        _ => 0
+    }
+}
+
+test "roam poses retain display rows through ordinary movement and grounded actions" {
+    let rows: [f64; 308] = [0.0; 308]
+    let kinds: [i32; 8] = [22, 34, 35, 36, 38, 39, 42, 43]
+    let counts: [i32; 8] = [16, 27, 28, 28, 28, 28, 28, 26]
+    for i in 0..8 {
+        for phase in 0..3 {
+            let speed: f64 = if phase == 0 { 1.0 } else { 0.0 }
+            let n = roam_pose(kinds[i], phase.to_i32(), 24, 0.86, speed, 0.53, 0.31, 0.24, 0.0, mut rows)
+            assert n == counts[i]
+            for j in 0..n.to_u64() {
+                let k = 11*j
+                assert rows[k+1] > 0.0 && rows[k+2] > 0.0 && rows[k+3] > 0.0
+                let (x, y, z) = display_point(rows[k+1..k+11], 0.5, 0.5, 0.5)
+                assert x.abs() < 4.0 && y > -0.01 && y < 4.0 && z.abs() < 4.0
+            }
+        }
+    }
+    assert roam_pose(35, 5, 35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut rows) == 28
+    let (x, y, z) = display_point(rows[232..242], 0.5, 0.5, 0.5)
+    assert (x-0.625).abs()+(y-0.263).abs()+(z-0.515).abs() < 0.00001
+    assert roam_pose(36, 3, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut rows) == 28
+    let shoulder = rows[27]
+    let nose = rows[41]
+    assert roam_pose(36, 3, 66, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut rows) == 28
+    assert shoulder == rows[27] && (nose-rows[41]).abs() > 0.01 && rows[66] == 26.0
+    assert roam_pose(36, 3, 92, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut rows) == 28
+    assert rows[27] > shoulder+1.0
+    assert roam_pose(43, 6, 51, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut rows) == 26
+    assert rows[275] == 29.0
+}

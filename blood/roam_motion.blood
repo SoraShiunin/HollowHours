@@ -1,0 +1,128 @@
+namespace hollow
+
+// World yaw is atan2(x,z). Keep turns continuous when the player crosses
+// the seam behind the creature, including while its feet are planted.
+priv fn roam_angle(a: f64) -> f64 {
+    if a >= -std.f64.PI && a <= std.f64.PI { return a }
+    let (x,z) = std.f64.sin_cos(a)
+    std.f64.atan2(x,z)
+}
+
+// Write a displacement and the signed offset from the requested heading.
+// The two oblique pairs are unit right triangles, then a lateral sidestep.
+priv fn roam_ray(mut rays: [f64], row: u64, x: f64, z: f64, turn: f64) {
+    let k = row*3
+    let (front,right): (f64,f64) = if turn == 0.0 { (1.0,0.0) }
+        else if turn.abs() < 1.0 { (0.8,0.6) }
+        else if turn.abs() < 1.5 { (5.0/13.0,12.0/13.0) }
+        else { (0.0,1.0) }
+    let side = if turn < 0.0 { -right } else { right }
+    rays[k] = front*x+side*z
+    rays[k+1] = front*z-side*x
+    rays[k+2] = turn
+}
+
+// State: body yaw, distance walked, gait weight, last bypass angle, distance
+// left on that bypass, requested heading, step length, candidate count.
+// Offer the host only short steps. It checks each swept segment in order
+// and stops at the first one with loaded, walkable ground.
+@export("roam_motion")
+pub fn roam_motion(heading: f64, speed: f64, detour: bool,
+                   mut steering: [f64], mut probes: [f64]) -> i32 {
+    if steering.len() < 8 || probes.len() < 21 || !std.f64.is_finite(heading)
+        || !std.f64.is_finite(speed) || !std.f64.is_finite(steering[0]) { return -1 }
+    let goal = roam_angle(heading)
+    let step = std.f64.clamp(speed,0.0,0.65)
+    if !detour || step == 0.0 || roam_angle(goal-steering[5]).abs() > 0.70 {
+        steering[4] = 0.0
+    }
+    steering[5] = goal
+    steering[6] = step
+    steering[7] = 0.0
+    // Let a walker turn on the spot instead of sliding backwards. A scripted
+    // rush always uses the precise requested line and has no side routes.
+    if step == 0.0 || (detour && steering[4] <= 0.0 && roam_angle(goal-steering[0]).abs() > 1.30) {
+        return 0
+    }
+    let (sx,sz) = std.f64.sin_cos(goal)
+    let x = sx*step
+    let z = sz*step
+    let preferred = if steering[3] < 0.0 { -1.0 } else { 1.0 }
+    let held = if steering[4] > 0.0 { steering[3] } else { 0.0 }
+    roam_ray(mut probes, 0, x, z, held)
+    let n: u64 = 1
+    if detour {
+        if held != 0.0 {
+            roam_ray(mut probes, n, x, z, 0.0)
+            n += 1
+        }
+        for i in 0..6 {
+            let angle = if i < 2 { 0.6435011087932844 }
+                else if i < 4 { 1.176005207095135 }
+                else { std.f64.PI*0.5 }
+            let turn = if i%2 == 0 { preferred*angle } else { -preferred*angle }
+            if turn == held { continue }
+            if n >= 7 { return -1 }
+            roam_ray(mut probes, n, x, z, turn)
+            n += 1
+        }
+    }
+    steering[7] = n.to_f64()
+    n.to_i32()
+}
+
+// The host commits a candidate only after a successful mob move. A stopped
+// or blocked body settles its weight but never invents footsteps. Retain the
+// chosen side for part of a stride to avoid oscillation against a tree trunk.
+@export("roam_step")
+pub fn roam_step(candidate: i32, mut steering: [f64], probes: [f64]) -> bool {
+    if steering.len() < 8 || probes.len() < 21 || candidate < -1 || candidate >= 7
+        || candidate.to_f64() >= steering[7] { return false }
+    let turn = if candidate < 0 { 0.0 } else { probes[candidate.to_u64()*3+2] }
+    let step = if candidate < 0 { 0.0 } else { steering[6] }
+    let delta = roam_angle(steering[5]+turn-steering[0])
+    let rate = if step >= 0.2 { 0.52 } else { 0.28 }
+    steering[0] = roam_angle(steering[0]+std.f64.clamp(delta,-rate,rate))
+    steering[1] += step
+    let weight = if step > 0.0 { 0.30 } else { -0.25 }
+    steering[2] = std.f64.clamp(steering[2]+weight,0.0,1.0)
+    if turn == 0.0 { steering[4] = 0.0 }
+    else {
+        if steering[3] != turn || steering[4] <= 0.0 { steering[4] = 0.78 }
+        steering[3] = turn
+        steering[4] = std.num.max(0.0,steering[4]-step)
+    }
+    steering[7] = 0.0
+    true
+}
+
+test "roam motion plants on a blocked charge and remembers the side of a trunk" {
+    let s: [f64; 8] = [0.0; 8]
+    let p: [f64; 21] = [0.0; 21]
+    assert roam_motion(0.0,0.15,true,mut s,mut p) == 7
+    for i in 0..7 {
+        let k = i*3
+        assert (p[k]*p[k]+p[k+1]*p[k+1]-0.0225).abs() < 0.000001
+    }
+    assert roam_step(2,mut s,p)
+    assert s[0] < 0.0 && s[1] == 0.15 && s[2] > 0.0
+    assert roam_motion(0.0,0.15,true,mut s,mut p) == 7
+    assert p[0] < 0.0 && p[1] > 0.0 && p[3] == 0.0
+    assert roam_motion(0.0,1.0,false,mut s,mut p) == 1
+    assert p[0] == 0.0 && (p[1]-0.65).abs() < 0.000001
+    assert !roam_step(1,mut s,p) && roam_step(-1,mut s,p)
+    assert s[1] == 0.15 && s[2] < 0.1
+}
+
+test "roam motion takes the short turn at the yaw seam without moving the feet" {
+    let s: [f64; 8] = [0.0; 8]
+    let p: [f64; 21] = [0.0; 21]
+    s[0] = std.f64.PI-0.05
+    assert roam_motion(-std.f64.PI+0.05,0.0,true,mut s,mut p) == 0
+    assert roam_step(-1,mut s,p)
+    assert (s[0]+std.f64.PI-0.05).abs() < 0.00001
+    assert s[1] == 0.0 && s[2] == 0.0
+    assert roam_motion(0.0,0.1,true,mut s,mut p) == 0
+    assert roam_step(-1,mut s,p)
+    assert s[1] == 0.0
+}

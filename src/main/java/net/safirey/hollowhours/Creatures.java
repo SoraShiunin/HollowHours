@@ -53,7 +53,7 @@ final class Creatures {
             s.setGravity(true);
             s.setAI(true);
             s.setSilent(false);
-            s.setCollidable(true);
+            s.setCollidable(e.plugin.settings.effects("scripted") && PlayerImpact.movementEnabled(e.plugin.settings));
             s.getEquipment().setHelmet(new ItemStack(Material.LEATHER_HELMET));
             s.getEquipment().setItemInMainHand(new ItemStack(Material.IRON_PICKAXE));
         });

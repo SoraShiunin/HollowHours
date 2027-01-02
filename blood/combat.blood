@@ -1,0 +1,311 @@
+namespace hollow
+
+// The host supplies observations from a single live body. Keeping both
+// ability clocks independent leaves a real window for ordinary melee.
+priv const CB_ALIVE: i32 = 1
+priv const CB_FOLLOW: i32 = 2
+priv const CB_HIT: i32 = 4
+priv const CB_HIDE: i32 = 8
+priv const CB_BLINK: i32 = 16
+priv const CB_SHOW: i32 = 32
+priv const CB_ECHO: i32 = 64
+priv const CB_CAST: i32 = 128
+
+@derive(Copy)
+priv struct CombatMove {
+    tell: i32
+    active: i32
+    recover: i32
+    cooldown: i32
+    reach: f64
+}
+
+priv fn combat_move(kind: i32, slot: i32) -> CombatMove {
+    if slot == 0 { return CombatMove { tell: 7, active: 5, recover: 7, cooldown: 5, reach: 2.45 } }
+    let (tell, active, recover, cooldown, reach): (i32,i32,i32,i32,f64) = if slot == 1 {
+        match kind {
+            RW_BIRCH => (19,12,10,300,12.0),
+            RW_BELL => (22,8,14,205,6.0),
+            RW_LAMP => (18,9,13,200,7.0),
+            RW_PUPPET => (17,10,10,210,9.0),
+            RW_WIDOW => (18,42,10,255,14.0),
+            RW_MOULT => (16,12,9,280,8.0),
+            RW_GUEST => (25,24,16,230,12.0),
+            _ => (16,20,10,200,12.0)
+        }
+    } else {
+        match kind {
+            RW_BIRCH => (17,21,13,195,9.0),
+            RW_BELL => (19,42,16,265,9.0),
+            RW_LAMP => (22,12,11,220,9.0),
+            RW_PUPPET => (14,30,13,200,2.8),
+            RW_WIDOW => (19,8,11,170,10.0),
+            RW_MOULT => (12,8,11,165,3.0),
+            RW_GUEST => (19,9,17,205,4.5),
+            _ => (13,28,13,230,6.0)
+        }
+    }
+    CombatMove { tell, active, recover, cooldown, reach }
+}
+
+priv fn combat_pace(kind: i32) -> f64 {
+    match kind {
+        RW_BELL => 0.118, RW_WIDOW => 0.138, RW_GUEST => 0.176,
+        RW_BIRCH => 0.164, RW_MOULT => 0.151, RW_PUPPET => 0.161,
+        RW_NEGATIVE => 0.173, _ => 0.144
+    }
+}
+
+priv fn combat_choose(kind: i32, age: i32, flags: i32, d: f64, m: [f64]) -> i32 {
+    if (flags & 1) == 0 { return -1 }
+    if age.to_f64() >= m[6] {
+        let next = if m[7] == 2.0 { 2 } else { 1 }
+        for i in 0..2 {
+            let slot = if i == 0 { next } else { 3-next }
+            if (flags & (1 << slot)) != 0 && age.to_f64() >= m[2+slot.to_u64()] &&
+                    d <= combat_move(kind,slot).reach { return slot }
+        }
+    }
+    if age.to_f64() >= m[5] && d <= 2.25 { return 0 }
+    -1
+}
+
+priv fn combat_line(kind: i32, slot: i32) -> bool {
+    (kind == RW_GUEST && slot == 1) || (kind == RW_BIRCH && slot == 2)
+}
+
+// Immutable sight snapshot. The aim of a telegraphed lane is locked when
+// the pose begins. A player can dodge it, even on the last tick of the tell.
+priv struct CombatSight {
+    kind: i32
+    slot: i32
+    t: i32
+    seen: bool
+    blocked: bool
+    distance: f64
+    height: f64
+    forward: f64
+    cross: f64
+    yaw: f64
+    facing: f64
+    gaze: f64
+    hurt: f64
+    melee: f64
+    side: f64
+}
+
+priv fn combat_hit(mut out: [f64], damage: f64, effect: i32, ticks: i32, amp: i32, shove: f64, lift: f64) -> i32 {
+    out[8] = damage
+    out[9] = effect.to_f64()
+    out[10] = ticks.to_f64()
+    out[11] = amp.to_f64()
+    out[12] = shove
+    out[13] = lift
+    CB_HIT
+}
+
+priv fn combat_copies(mut out: [f64], count: i32, life: i32) -> i32 {
+    out[14] = count.to_f64()
+    out[15] = life.to_f64()
+    CB_ECHO
+}
+
+// An aimed cast has no pre-authorized impact. Only the moving tip can hit.
+priv fn combat_cast(mut out: [f64], style: i32) -> i32 {
+    out[7] = style.to_f64()
+    CB_CAST
+}
+
+priv fn combat_blink(v: CombatSight, mut out: [f64]) -> i32 {
+    if v.t == 0 { return CB_HIDE }
+    if v.t != 8 { return 0 }
+    if !v.seen { return CB_SHOW }
+    out[16] = if v.kind == RW_WIDOW { 2.9 } else { 2.14 }
+    out[17] = v.facing+std.f64.PI+v.side*(if v.kind == RW_WIDOW { 0.98 } else { 0.26 })
+    CB_BLINK | CB_SHOW
+}
+
+priv fn combat_charge(v: CombatSight, mut m: [f64], mut out: [f64]) -> i32 {
+    let ram = v.kind == RW_GUEST
+    let width: f64 = if ram { 1.35 } else { 1.25 }
+    if v.blocked && v.t > 0 { m[9] = 1.0 }
+    if m[9] != 0.0 { return 0 }
+    if v.seen && v.cross <= width && v.forward >= -0.15 && v.forward <= 1.88 && v.height <= 1.65 {
+        m[9] = 1.0
+        if ram { return combat_hit(mut out,5.0,0,0,0,1.18,0.36) }
+        return combat_hit(mut out,4.5,SC_SLOW,35,0,0.54,0.17)
+    }
+    out[1] = if ram { 0.5 } else { 9.0/21.0 }
+    0
+}
+
+priv fn combat_active(v: CombatSight, mut m: [f64], mut out: [f64]) -> i32 {
+    let t = v.t
+    let d = v.distance
+    let one = v.slot == 1
+    let contact = v.seen && d <= combat_move(v.kind,v.slot).reach
+    if v.slot == 0 {
+        if t == 0 && contact && v.height <= 1.65 && v.melee > 0.0 {
+            return combat_hit(mut out,v.melee,0,0,0,0.23,0.11)
+        }
+        return 0
+    }
+    match v.kind {
+        RW_BIRCH => {
+            if !one { return combat_charge(v,mut m,mut out) }
+            if t == 0 && v.seen { return combat_copies(mut out,2,140) }
+        },
+        RW_BELL => {
+            if one && t == 0 && contact { return combat_hit(mut out,3.0,0,0,0,0.89,0.23) }
+            if !one && t%14 == 0 && contact {
+                return combat_hit(mut out,if t == 28 { 2.0 } else { 1.5 },SC_WEAK,68,0,0.0,0.0)
+            }
+        },
+        RW_LAMP => {
+            if one && t == 0 && contact && (v.gaze > 0.3 || d < 2.5) {
+                return combat_hit(mut out,1.5,SC_DARK,66,0,0.0,0.0)
+            }
+            if !one && t == 0 && contact { return combat_cast(mut out,SHOT_LAMP) }
+        },
+        RW_PUPPET => {
+            if one && t == 0 && contact { return combat_cast(mut out,SHOT_YANK) }
+            if !one {
+                if v.seen && d > 1.65 { out[1] = 0.076 }
+                if contact && t%10 == 0 && v.height <= 1.8 {
+                    return combat_hit(mut out,2.0,0,0,0,if t == 20 { 0.42 } else { 0.0 },0.09)
+                }
+            }
+        },
+        RW_WIDOW => {
+            if one {
+                if t <= 8 { return combat_blink(v,mut out) }
+                if v.seen && d <= 4.5 && (t == 9 || t == 20 || t == 31) {
+                    return combat_hit(mut out,if t == 31 { 2.0 } else { 0.0 },SC_FROST,136,0,0.0,0.0)
+                }
+            } else if t == 0 && contact { return combat_cast(mut out,SHOT_ICE) }
+        },
+        RW_MOULT => {
+            if one && t == 0 && v.seen {
+                // A negative distance is a step relative to the caster.
+                out[16] = -2.35
+                out[17] = v.yaw+v.side*std.f64.PI*0.5
+                return CB_BLINK | combat_copies(mut out,1,160)
+            }
+            if !one && t == 0 && contact && v.height <= 1.8 {
+                return combat_hit(mut out,3.0,SC_POISON,54,0,0.24,0.09)
+            }
+        },
+        RW_GUEST => {
+            if one { return combat_charge(v,mut m,mut out) }
+            if t == 0 && contact && v.height <= 1.85 {
+                return combat_hit(mut out,3.5,0,0,0,0.47,0.53)
+            }
+        },
+        RW_NEGATIVE => {
+            if one {
+                if t <= 8 { return combat_blink(v,mut out) }
+                if t == 13 && v.seen && d <= 2.9 && v.height <= 1.75 {
+                    return combat_hit(mut out,4.0,SC_BLIND,25,0,0.21,0.1)
+                }
+            } else if t <= 24 && m[10] == 0.0 && v.hurt > 0.0 && contact {
+                // This is a counter, never passive damage reflection. The
+                // original blow still lands and can kill the creature first.
+                m[10] = 1.0
+                return combat_hit(mut out,std.f64.clamp(v.hurt,1.5,4.5),SC_WEAK,38,0,0.38,0.11)
+            }
+        },
+        _ => {}
+    }
+    0
+}
+
+// flags: clear sight, first ability enabled, second enabled, previous step blocked.
+// obs: relative destination XYZ, body yaw, target yaw, latest real hit, cooldown
+// scale, melee HP, actual distance, leash, sight-loss timeout, player's gaze.
+// state: slot, phase, phase start, 2 cooldowns, melee ready, shared respite,
+// preferred skill, locked heading, charge spent, counter spent, blind ticks, side.
+// out: heading, speed, slot, phase, tick, progress, head yaw, projectile style,
+// impact[6], echo count/life, blink distance/heading.
+@export("combat_think")
+pub fn combat_think(kind: i32, age: i32, rank: i32, flags: i32,
+                    obs: [f64], mut m: [f64], mut out: [f64]) -> i32 {
+    if roam_size(kind,0) != 1 || age < 0 || age > 1000000 || rank < 0 || rank > 8 ||
+            obs.len() < 12 || m.len() < 16 || out.len() < 18 { return -1 }
+    for i in 0..18 { out[i] = 0.0 }
+    if age == 0 {
+        for i in 0..16 { m[i] = 0.0 }
+        m[6] = 6.0+rank.to_f64()*10.0
+        m[5] = m[6]
+        m[7] = 1.0
+        m[12] = if rank%2 == 0 { 1.0 } else { -1.0 }
+    }
+    let seen = (flags & 1) != 0
+    if seen { m[11] = 0.0 } else { m[11] += 1.0 }
+    if obs[8] > obs[9] || m[11] >= obs[10] { return 0 }
+    let x = obs[0]
+    let z = obs[2]
+    let planar = std.f64.sqrt(x*x+z*z)
+    let d = obs[8]
+    let toward = if planar > 0.0001 { std.f64.atan2(x,z) } else { obs[3] }
+    let slot = m[0].to_i32()
+    let phase = m[1].to_i32()
+    let elapsed = age-m[2].to_i32()
+    if phase > 0 {
+        let spec = combat_move(kind,slot)
+        let duration = if phase == 1 { spec.tell } else if phase == 2 { spec.active } else { spec.recover }
+        if elapsed >= duration {
+            if phase == 3 {
+                if slot == 0 { m[5] = (age+spec.cooldown).to_f64() }
+                else {
+                    m[2+slot.to_u64()] = age.to_f64()+spec.cooldown.to_f64()*std.f64.clamp(obs[6],0.25,5.0)
+                    // Even with a short custom cooldown, leave time to walk
+                    // in and swing before another special can be selected.
+                    m[6] = (age+48).to_f64()
+                    m[7] = (3-slot).to_f64()
+                    m[12] = -m[12]
+                }
+                slot = 0
+                phase = 0
+            } else { phase += 1 }
+            elapsed = 0
+            m[2] = age.to_f64()
+        }
+    }
+    if phase == 0 {
+        let choice = combat_choose(kind,age,flags,d,m)
+        if choice >= 0 {
+            slot = choice
+            phase = 1
+            elapsed = 0
+            m[2] = age.to_f64()
+            m[8] = toward
+            m[9] = 0.0
+            m[10] = 0.0
+        }
+    }
+    m[0] = slot.to_f64()
+    m[1] = phase.to_f64()
+    out[0] = toward
+    if phase == 0 {
+        if planar > (if seen { 1.67 } else { 0.4 }) { out[1] = combat_pace(kind) }
+        return CB_ALIVE | CB_FOLLOW
+    }
+    let spec = combat_move(kind,slot)
+    let duration = if phase == 1 { spec.tell } else if phase == 2 { spec.active } else { spec.recover }
+    if combat_line(kind,slot) && phase < 3 {
+        out[0] = m[8]
+    }
+    out[2] = slot.to_f64()
+    out[3] = phase.to_f64()
+    out[4] = elapsed.to_f64()
+    out[5] = std.f64.clamp(elapsed.to_f64()/(duration-1).to_f64(),0.0,1.0)
+    out[6] = std.f64.clamp(roam_angle(toward-obs[3]),-0.8,0.8)
+    if phase != 2 { return CB_ALIVE }
+    let (sx,sz) = std.f64.sin_cos(m[8])
+    let v = CombatSight {
+        kind, slot, t: elapsed, seen, blocked: (flags & 8) != 0, distance: d, height: obs[1].abs()
+        forward: x*sx+z*sz, cross: (x*sz-z*sx).abs(), yaw: toward, facing: obs[4], gaze: obs[11]
+        hurt: obs[5], melee: obs[7], side: m[12]
+    }
+    CB_ALIVE | combat_active(v,mut m,mut out)
+}

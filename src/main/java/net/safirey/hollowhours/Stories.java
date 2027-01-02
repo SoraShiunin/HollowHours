@@ -147,7 +147,7 @@ final class Stories {
 
     private Playback play(Player p,Story s,int stage,StoryProgress state,boolean forced,boolean save,Location context) {
         int playing=0;
-        long scares=0;
+        long scares=plugin.roaming.mask(p);
         for(Encounter scene:plugin.active) if(scene.player==p) {
             scares|=scene.kind.bit;
             if(scene.chapter!=null) playing|=1<<scene.chapter.story.ordinal();

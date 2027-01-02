@@ -35,13 +35,9 @@ priv fn fig_the_marionette(v: Vision, mut state: [f64], mut cue: [f64], mut rows
     let rise = hang*(0.47+0.018*std.f64.sin(time*0.27)+0.13*state[1])
     let hip = 0.98+rise-0.61*crumple-0.12*std.num.max(0.0, swing*v.sign)
     let lean = 0.06 + 0.87*crumple + 0.23*walking + 0.31*grab
-    let (forward, up) = std.f64.sin_cos(lean)
-    let shoulder = hip + 0.68*up
-    let chest = z + 0.68*forward
     let cant = v.sign*(0.14+0.30*fig_ease(t, 18, 5)-0.58*fig_ease(t, 30, 5)
                          + 0.54*crumple - 0.32*awake + 0.82*fig_ease(t, 108, 4))
     let nod = 0.28 + 0.37*crumple - 0.33*awake + 0.075*step
-    let mask = fig_pivot(x, shoulder+0.36*up, chest+0.36*forward, state[0]*awake, nod, cant)
     let jaw = 0.10*awake + 0.04*step.abs() + 0.06*grab
     let fall_phase = fig_ramp(t, 48, 14)
     let fall = fall_phase*fall_phase
@@ -52,62 +48,11 @@ priv fn fig_the_marionette(v: Vision, mut state: [f64], mut cue: [f64], mut rows
         cue[10] = 1.0
     }
 
-    fig_bone(mut rows, v, 0, 20, x, hip, z, x, shoulder+0.15*up, chest+0.15*forward, 0.31, 0.23)
-    fig_box(mut rows, v, 1, 5, x, hip, z, 0.43, 0.15, 0.27, 0.0, lean, 0.0)
-    fig_box(mut rows, v, 2, 23, x, shoulder, chest, 0.55, 0.19, 0.29, 0.0, lean, 0.0)
-    fig_twist(mut rows, v, mask, 3, 7, 0.0, 0.0, 0.0, 0.51, 0.46, 0.39, 0.0)
-    fig_twist(mut rows, v, mask, 8, 0, 0.0, -0.16-jaw*0.5, 0.192, 0.28, 0.085+jaw, 0.042, 0.0)
-    fig_twist(mut rows, v, mask, 9, 8, 0.0, -0.214-jaw, 0.148, 0.33, 0.087, 0.155, 0.0)
-    fig_box(mut rows, v, 10, 21, 0.0, bar_y, -0.44, 1.74, 0.11, 0.13, 0.0, 0.0, 0.0)
-    let (cx, cy, cz) = fig_point(mask, 0.0, 0.22, 0.0)
-    thread_cord(mut rows, v, 11, 40, fall, 0.0, bar_y, cx, cy, cz)
-
-    for i in 0..2 {
-        let side = if i == 0 { -1.0 } else { 1.0 }
-        let row = 12 + i*8
-        let first = side*v.sign < 0.0
-        let cut: i32 = if first { 18 } else { 30 }
-        let held = 1.0-fig_ease(t, cut, 6)
-        let jerk = if first { grab } else { 0.0 }
-        fig_twist(mut rows, v, mask, 4+i, 0, side*0.119, 0.043, 0.20, 0.107, 0.123, 0.026, 0.0)
-        let light: i32 = if t >= 54 { 26 } else { 1 }
-        fig_twist(mut rows, v, mask, 6+i, light, side*0.119, 0.043, 0.216, 0.042, 0.056, 0.013, 0.0)
-
-        // The elbow and wrist have different swing periods after each cut.
-        let ring = std.f64.sin((t-cut).to_f64()*0.61)*(1.0-held)*(1.0-fig_ramp(t, cut+4, 12))
-        let (arm, down) = std.f64.sin_cos(0.20+0.83*held)
-        let (hand, free) = std.f64.sin_cos(0.13+2.42*held+0.17*ring)
-        let (a, b) = std.f64.sin_cos(0.81*crumple+0.44*side*step+1.20*jerk)
-        let (c, d) = std.f64.sin_cos(1.14*crumple+0.34*ring+0.51*side*step+1.68*jerk)
-        let sx = x+side*0.248
-        let ex = sx + side*0.42*arm
-        let ey = shoulder - 0.42*down*b
-        let ez = chest + 0.42*down*a
-        let wx = ex + side*0.445*hand
-        let wy = ey - 0.445*free*d
-        let wz = ez + 0.445*free*c
-        fig_bone(mut rows, v, row, 5, sx, shoulder, chest, ex, ey, ez, 0.124, 0.14)
-        fig_bone(mut rows, v, row+1, 20, ex, ey, ez, wx, wy, wz, 0.105, 0.105)
-        fig_box(mut rows, v, row+2, 7, wx, wy, wz, 0.15, 0.18, 0.15, 0.0, 0.0, side*held*0.35)
-        thread_cord(mut rows, v, row+3, cut, fall, side*0.81, bar_y, wx, wy, wz)
-        if t == cut {
-            fig_sound(mut cue, 11, if first { 1.13 } else { 0.76 }, 0.85)
-            fig_fx(mut cue, 10, wx, wy, wz, 4)
-        }
-
-        // Two equal links on either side of the visible brass knee pin.
-        let foot_x = x+0.136*side
-        let foot_y = 0.08+rise+std.num.max(0.0, -side*swing)*(if first { 0.215 } else { 0.067 })
-        let ahead = -side*0.29*step + (0.03+0.15*side)*hang
-        let gap = hip-foot_y
-        let bend = std.f64.sqrt(std.num.max(0.0, 0.475*0.475/(gap*gap+ahead*ahead)-0.25))
-        let knee_y = foot_y+gap*0.5+ahead*bend
-        let knee_z = z+ahead*0.5+gap*bend
-        fig_bone(mut rows, v, row+4, 5, foot_x, hip, z, foot_x, knee_y, knee_z, 0.148, 0.145)
-        fig_bone(mut rows, v, row+5, 20, foot_x, knee_y, knee_z, foot_x, foot_y, z+ahead, 0.125, 0.117)
-        fig_box(mut rows, v, row+6, 50, foot_x, foot_y, z+ahead+0.065, 0.18, 0.16, 0.28, 0.0, 0.0, 0.0)
-        fig_box(mut rows, v, row+7, 12, foot_x, knee_y, knee_z, 0.173, 0.167, 0.171, 0.0, 0.0, 0.0)
+    let rig = PuppetForm {
+        x, z, hip, lean, nod, cant, jaw, crumple, grab, hang, rise, step, swing, fall, bar_y
+        yaw: state[0]*awake
     }
+    thread_body(v, rig, mut cue, mut rows)
     if t == 0 { fig_sound(mut cue, 12, 0.59, 0.69) }
     if t == 40 { fig_sound(mut cue, 13, 0.65, 0.91) }
     if t == 47 {
@@ -121,6 +66,95 @@ priv fn fig_the_marionette(v: Vision, mut state: [f64], mut cue: [f64], mut rows
     }
     if t == 109 { fig_sound(mut cue, 48, 0.68, 0.85) }
     28
+}
+
+// A fallen puppet and a suspended one keep the same bone and string indices.
+priv struct PuppetForm {
+    x: f64
+    z: f64
+    hip: f64
+    lean: f64
+    nod: f64
+    cant: f64
+    yaw: f64
+    jaw: f64
+    crumple: f64
+    grab: f64
+    hang: f64
+    rise: f64
+    step: f64
+    swing: f64
+    fall: f64
+    bar_y: f64
+    prone: f64 = 0.0
+}
+
+priv fn thread_body(v: Vision, m: PuppetForm, mut cue: [f64], mut rows: [f64]) {
+    let t = v.tick
+    let x = m.x
+    let z = m.z
+    let hip = m.hip
+    let lean = m.lean
+    let (forward, up) = std.f64.sin_cos(lean)
+    let shoulder = hip + 0.68*up
+    let chest = z + 0.68*forward
+    let mask = fig_pivot(x, shoulder+0.36*up, chest+0.36*forward, m.yaw, m.nod, m.cant)
+    fig_bone(mut rows, v, 0, 20, x, hip, z, x, shoulder+0.15*up, chest+0.15*forward, 0.31, 0.23)
+    fig_box(mut rows, v, 1, 5, x, hip, z, 0.43, 0.15, 0.27, 0.0, lean, 0.0)
+    fig_box(mut rows, v, 2, 23, x, shoulder, chest, 0.55, 0.19, 0.29, 0.0, lean, 0.0)
+    fig_twist(mut rows, v, mask, 3, 7, 0.0, 0.0, 0.0, 0.51, 0.46, 0.39, 0.0)
+    fig_twist(mut rows, v, mask, 8, 0, 0.0, -0.16-m.jaw*0.5, 0.192, 0.28, 0.085+m.jaw, 0.042, 0.0)
+    fig_twist(mut rows, v, mask, 9, 8, 0.0, -0.214-m.jaw, 0.148, 0.33, 0.087, 0.155, 0.0)
+    fig_box(mut rows, v, 10, 21, 0.0, m.bar_y, -0.44, 1.74, 0.11, 0.13, 0.0, 0.0, 0.0)
+    let (cx, cy, cz) = fig_point(mask, 0.0, 0.22, 0.0)
+    thread_cord(mut rows, v, 11, 40, m.fall, 0.0, m.bar_y, cx, cy, cz)
+
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        let row = 12 + i*8
+        let first = side*v.sign < 0.0
+        let cut: i32 = if first { 18 } else { 30 }
+        let held = 1.0-fig_ease(t, cut, 6)
+        let jerk = if first { m.grab } else { 0.0 }
+        fig_twist(mut rows, v, mask, 4+i, 0, side*0.119, 0.043, 0.20, 0.107, 0.123, 0.026, 0.0)
+        let light: i32 = if t >= 54 { 26 } else { 1 }
+        fig_twist(mut rows, v, mask, 6+i, light, side*0.119, 0.043, 0.216, 0.042, 0.056, 0.013, 0.0)
+
+        // The elbow and wrist have different swing periods after each cut.
+        let ring = std.f64.sin((t-cut).to_f64()*0.61)*(1.0-held)*(1.0-fig_ramp(t, cut+4, 12))
+        let (arm, down) = std.f64.sin_cos(0.20+0.83*held)
+        let (hand, free) = std.f64.sin_cos(0.13+2.42*held+0.17*ring)
+        let (a, b) = std.f64.sin_cos(0.81*m.crumple+0.44*side*m.step+1.20*jerk-1.32*m.prone)
+        let (c, d) = std.f64.sin_cos(1.14*m.crumple+0.34*ring+0.51*side*m.step+1.68*jerk+1.22*m.prone)
+        let sx = x+side*0.248
+        let ex = sx + side*0.42*arm
+        let ey = shoulder - 0.42*down*b
+        let ez = chest + 0.42*down*a
+        let wx = ex + side*0.445*hand
+        let wy = std.num.max(0.09*m.prone, ey - 0.445*free*d)
+        let wz = ez + 0.445*free*c
+        fig_bone(mut rows, v, row, 5, sx, shoulder, chest, ex, ey, ez, 0.124, 0.14)
+        fig_bone(mut rows, v, row+1, 20, ex, ey, ez, wx, wy, wz, 0.105, 0.105)
+        fig_box(mut rows, v, row+2, 7, wx, wy, wz, 0.15, 0.18, 0.15, 0.0, 0.0, side*held*0.35)
+        thread_cord(mut rows, v, row+3, cut, m.fall, side*0.81, m.bar_y, wx, wy, wz)
+        if t == cut {
+            fig_sound(mut cue, 11, if first { 1.13 } else { 0.76 }, 0.85)
+            fig_fx(mut cue, 10, wx, wy, wz, 4)
+        }
+
+        // Two equal links on either side of the visible brass knee pin.
+        let foot_x = x+0.136*side
+        let foot_y = 0.08+m.rise+std.num.max(0.0, -side*m.swing)*(if first { 0.215 } else { 0.067 })
+        let ahead = -side*0.29*m.step + (0.03+0.15*side)*m.hang - 0.942*m.prone
+        let gap = hip-foot_y
+        let bend = std.f64.sqrt(std.num.max(0.0, 0.475*0.475/(gap*gap+ahead*ahead)-0.25))
+        let knee_y = std.num.max(0.085*m.prone, foot_y+gap*0.5+ahead*bend)
+        let knee_z = z+ahead*0.5+gap*bend
+        fig_bone(mut rows, v, row+4, 5, foot_x, hip, z, foot_x, knee_y, knee_z, 0.148, 0.145)
+        fig_bone(mut rows, v, row+5, 20, foot_x, knee_y, knee_z, foot_x, foot_y, z+ahead, 0.125, 0.117)
+        fig_box(mut rows, v, row+6, 50, foot_x, foot_y, z+ahead+0.065, 0.18, 0.16, 0.28, 0.0, 0.0, 0.0)
+        fig_box(mut rows, v, row+7, 12, foot_x, knee_y, knee_z, 0.173, 0.167, 0.171, 0.0, 0.0, 0.0)
+    }
 }
 
 // Elbows lie on a circle around the shoulder-to-hand axis. Bias the upper

@@ -1,0 +1,42 @@
+namespace hollow
+
+// The two copies split in opposite directions and approach along curved
+// paths. Their lunge is a bluff. A discarded Moult shell just sways.
+// No action from this export can request damage or generate another copy.
+@export("combat_echo")
+pub fn combat_echo(kind: i32, index: i32, age: i32, distance: f64, yaw: f64,
+                   visible: bool, mut out: [f64]) -> bool {
+    if age < 0 || age > 200 || out.len() < 7 || index < 0 || index > 1 { return false }
+    let side = if index == 0 { -1.0 } else { 1.0 }
+    for i in 0..7 { out[i] = 0.0 }
+    out[0] = yaw
+    if kind == RW_MOULT {
+        out[2] = 1.0
+        out[3] = age.to_f64()
+        out[4] = 0.26*std.f64.sin(age.to_f64()*0.16)
+        return true
+    }
+    if kind != RW_BIRCH { return false }
+    let split = 1.0-fig_ease(age,2+index*4,17)
+    let rush = fig_ease(age,24+index*8,12)-fig_ease(age,67+index*8,18)
+    let cross = side*(0.12+split*1.04)
+    out[0] = yaw+cross
+    out[1] = if visible && distance > 1.92 { 0.115+0.12*rush } else { 0.0 }
+    out[2] = if rush > 0.01 { 7.0 } else { 2.0 }
+    out[3] = if rush > 0.01 { rush*12.0 } else { age.to_f64() }
+    out[4] = -cross
+    // First-attempt spawn offset relative to the summoner's forward axis.
+    out[5] = side*1.9
+    out[6] = -0.5
+    true
+}
+
+test "combat echoes feint on opposite sides and a discarded shell stays still" {
+    let a: [f64;7] = [0.0;7]
+    let b: [f64;7] = [0.0;7]
+    assert combat_echo(RW_BIRCH,0,0,4.0,0.0,true,mut a)
+    assert combat_echo(RW_BIRCH,1,0,4.0,0.0,true,mut b)
+    assert a[0] < 0.0 && b[0] > 0.0 && a[5] < 0.0 && b[5] > 0.0
+    assert combat_echo(RW_BIRCH,1,50,5.0,0.0,true,mut a) && a[2] == 7.0
+    assert combat_echo(RW_MOULT,0,50,5.0,0.0,true,mut a) && a[1] == 0.0
+}

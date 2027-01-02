@@ -101,6 +101,11 @@ priv fn walker_chain(mut out: [f64], base: WalkerBase, upper: u64, lower: u64, a
 @export("walker_pose")
 pub fn walker_pose(dx: f64, dz: f64, body: f64, head: f64, tilt: f64, lean: f64,
                    fold: f64, gait: f64, swing: f64, mut out: [f64]) -> i32 {
+    walker_body(dx, dz, body, head, tilt, lean, fold, gait, swing, mut out)
+}
+
+priv fn walker_body(dx: f64, dz: f64, body: f64, head: f64, tilt: f64, lean: f64,
+                    fold: f64, gait: f64, swing: f64, mut out: [f64]) -> i32 {
     if out.len() < 176 { return 0 }
     let (s, c) = std.f64.sin_cos(body)
     let base = WalkerBase { x: dx, z: dz, yaw: body, s, c }

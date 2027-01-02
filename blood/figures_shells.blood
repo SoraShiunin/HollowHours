@@ -77,15 +77,35 @@ priv fn fig_snow_widow(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f
     let y = 0.075+0.025*wave
     let z = 1.65*fig_ease(t, 3, 35)+1.85*fig_ease(t, 81, 13)
     let train = 0.13+0.055*wave+0.23*(reach-fig_ease(t, 91, 10))
+    fig_root(mut cue, 0.0, z)
+    if (t >= 70 && t < 76) || t >= 81 { cue[10] = 1.0 }
+
+    widow_body(mut rows, v, y, z, train, wave, blink, scream, grip, reach, stutter, draw, 0.0)
+    if t == 0 { fig_sound(mut cue, 18, 0.59, 0.94) }
+    if t == 25 { fig_sound(mut cue, 16, 0.66, 0.74) }
+    if t == draw { fig_sound(mut cue, 18, 1.24, 0.9) }
+    if t == draw+12 { fig_sound(mut cue, 36, 0.74, 0.83) }
+    if t == 81 { fig_sound(mut cue, 43, 0.69, 0.9) }
+    if t%6 == 0 && t < 100 { fig_fx(mut cue, 5, 0.0, y+0.21, z-0.25, 4) }
+    if t == 103 { fig_sound(mut cue, 17, 0.65, 1.0) }
+    if t >= 103 {
+        if t == 103 || t == 107 { fig_fx(mut cue, 5, 0.0, 1.86, z, 14) }
+        widow_shatter(mut rows, v, fig_ease(t, 103, 8))
+    }
+    28
+}
+
+// Fold the train under the knees without sinking the hem into the ground.
+priv fn widow_body(mut rows: [f64], v: Vision, y: f64, z: f64, train: f64, wave: f64,
+                   blink: f64, scream: f64, grip: f64, reach: f64, stutter: f64, draw: i32, kneel: f64) {
+    let t = v.tick
     let crown = y+2.566+0.10*scream
     let chin = y+2.215-0.455*scream
     let eye = crown-0.164
     let iris = v.face*0.086+v.sign*stutter*0.052
-    fig_root(mut cue, 0.0, z)
-    if (t >= 70 && t < 76) || t >= 81 { cue[10] = 1.0 }
-
     // Continuous drifting train, cinched waist and blue mantle.
-    fig_box(mut rows, v, 0, 33, 0.0, y+0.54, z-0.48*train, 0.558, 0.89, 0.48, 0.0, train, 0.0)
+    fig_box(mut rows, v, 0, 33, 0.0, y+0.54+0.31*kneel, z-0.48*train+0.17*kneel,
+            0.558, 0.89-0.62*kneel, 0.48+0.46*kneel, 0.0, train*(1.0-kneel), 0.0)
     fig_box(mut rows, v, 1, 35, 0.0, y+1.091, z, 0.452, 0.32, 0.39, 0.0, 0.0, 0.0)
     fig_box(mut rows, v, 2, 9, 0.0, y+1.547, z, 0.414, 0.68, 0.366, 0.0, 0.0, 0.0)
     fig_box(mut rows, v, 3, 31, 0.0, y+1.883, z, 0.655, 0.145, 0.39, 0.0, 0.0, 0.0)
@@ -120,21 +140,8 @@ priv fn fig_snow_widow(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f
         fig_box(mut rows, v, row+7, 8, s*0.143, eye-0.072, z+0.269, 0.041,
                 0.095+0.13*scream, 0.031, 0.0, 0.0, -s*0.17)
         widow_panel(mut rows, v, row+8, 32, s*0.162, y+1.302, z-0.031,
-                    s*(0.378+0.036*wave), y+0.143, z-0.16-1.19*train, 0.19, 0.34)
+                    s*(0.378+0.036*wave), y+0.143+0.62*kneel, z-0.16-1.19*train-0.32*kneel, 0.19, 0.34)
     }
-
-    if t == 0 { fig_sound(mut cue, 18, 0.59, 0.94) }
-    if t == 25 { fig_sound(mut cue, 16, 0.66, 0.74) }
-    if t == draw { fig_sound(mut cue, 18, 1.24, 0.9) }
-    if t == draw+12 { fig_sound(mut cue, 36, 0.74, 0.83) }
-    if t == 81 { fig_sound(mut cue, 43, 0.69, 0.9) }
-    if t%6 == 0 && t < 100 { fig_fx(mut cue, 5, 0.0, y+0.21, z-0.25, 4) }
-    if t == 103 { fig_sound(mut cue, 17, 0.65, 1.0) }
-    if t >= 103 {
-        if t == 103 || t == 107 { fig_fx(mut cue, 5, 0.0, 1.86, z, 14) }
-        widow_shatter(mut rows, v, fig_ease(t, 103, 8))
-    }
-    28
 }
 
 // The discarded half-shell stays in its own coordinate system. The first

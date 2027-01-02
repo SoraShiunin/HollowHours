@@ -1,4 +1,4 @@
-HollowHours 2.2.0 includes the Java runtime and Wasm parser from Chicory 1.7.5.
+HollowHours 3.0.0 includes the Java runtime and Wasm parser from Chicory 1.7.5.
 https://github.com/dylibso/chicory
 Licensed under Apache License 2.0. See META-INF/LICENSE-Chicory.txt.
 The plugin relocates the Chicory classes into its own namespace.

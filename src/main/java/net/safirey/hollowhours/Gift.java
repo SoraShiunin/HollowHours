@@ -5,7 +5,6 @@ import org.bukkit.*;
 import org.bukkit.block.data.type.Bed;
 import org.bukkit.entity.*;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.potion.*;
 import org.bukkit.util.Vector;
 
 /** Binds the Blood cat timeline to the standalone drop and the five-stage story. */
@@ -73,8 +72,7 @@ final class Gift {
                         d.setTeleportDuration(5);
                     });
                     e.sound(at, "minecraft:entity.item.pickup", .5f);
-                    if (frame[2] > 0) p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS,
-                            frame[2], 0, false, false, true));
+                    if (frame[2] > 0) e.plugin.impacts.gift(e,frame[2]);
                     // A blocked approach or a rejected display must leave the saved chapter intact.
                     delivered.run();
                 }

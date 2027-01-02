@@ -1,0 +1,303 @@
+namespace hollow
+
+// One mind per sighting, shared by a formation. No live server handles cross
+// this boundary. Directions are radians measured from +Z towards +X.
+// Input flags: sight, sprint, sneak, carried light, available, preview,
+// blocked, sight of the grounded lantern, observer changed, moving on foot.
+priv const RW_LIVE: i32 = 1
+priv const RW_CLAIM: i32 = 2
+priv const RW_REVEAL: i32 = 4
+priv const RW_SNUFF: i32 = 8
+priv const RW_RING: i32 = 16
+priv const RW_STRAIGHT: i32 = 32
+priv const RW_PIN: i32 = 64
+priv const RW_RETURN: i32 = 128
+
+priv struct RoamSense {
+    kind: i32
+    event: i32
+    age: i32
+    seed: i32
+    visible: bool
+    allowed: bool
+    preview: bool
+    running: bool
+    bow: bool
+    lit: bool
+    walking: bool
+    hit_wall: bool
+    sees_lamp: bool
+    near: f64
+    notice: f64
+    range: f64
+    yaw: f64
+    toward: f64
+    bearing: f64
+    aim: f64
+}
+
+// The pose clock is deliberately separate from the creature's age. A player
+// can watch an entire idle routine from afar without starting the reveal.
+@derive(Copy)
+priv struct RoamBeat {
+    heading: f64
+    speed: f64 = 0.0
+    pose: i32 = 0
+    clock: i32
+    head: f64 = 0.0
+    pitch: f64 = 0.0
+    lift: f64 = 0.0
+    sound: i32 = 0
+    effect: i32 = 0
+    result: i32 = 1
+    group: i32 = 0
+}
+
+priv fn roam_sense(kind: i32, event: i32, age: i32, seed: i32, flags: i32, radius: f64, obs: [f64]) -> RoamSense {
+    let sprint = (flags & 2) != 0
+    let crouch = (flags & 4) != 0
+    let light = (flags & 8) != 0
+    let interest: f64 = if obs[6] > 0.945 { 1.0 } else { 0.0 }
+    let voice: f64 = if light { 1.0 } else { 0.0 }
+    let noise: f64 = if crouch { -1.0 } else if sprint { 1.0 } else { 0.0 }
+    let vision: f64 = match kind {
+        RW_WIDOW | RW_NEGATIVE => 1.05, RW_LAMP => 0.75, _ => 0.25
+    }
+    let vigilance: f64 = match kind {
+        RW_BIRCH => 19.0, RW_GUEST => 20.0, RW_NEGATIVE => 25.0, RW_BELL => 15.0,
+        RW_WIDOW => 17.0, RW_PUPPET => 12.0, RW_MOULT => 13.0, _ => 16.0
+    }
+    let near = std.f64.clamp(radius+1.4*noise+0.78*voice+vision*interest, 2.5, 11.0)
+    let dx = obs[0]
+    let dz = obs[2]
+    let d = std.f64.sqrt(dx*dx+obs[1]*obs[1]+dz*dz)
+    RoamSense {
+        kind, event, age, seed, near, running: sprint, bow: crouch, lit: light
+        visible: (flags & 1) != 0, allowed: (flags & 16) != 0, preview: (flags & 32) != 0
+        hit_wall: (flags & 64) != 0, sees_lamp: (flags & 128) != 0, walking: (flags & 512) != 0
+        yaw: obs[7], bearing: obs[10], aim: obs[6], range: d
+        toward: if dx*dx+dz*dz < 0.00001 { obs[7] } else { std.f64.atan2(dx,dz) }
+        notice: std.num.max(near+2.0,vigilance+4.0*noise+4.0*voice+interest*2.0)
+    }
+}
+
+priv fn roam_watch(v: RoamSense, mut b: RoamBeat) {
+    b.head = std.f64.clamp(roam_angle(v.toward-v.yaw), -1.24, 1.24)
+    b.pose = 2
+}
+
+// Store a rolling window of yaw, pitch and jump/crouch. The Negative shadows
+// the same player's motion three ticks late. Two measured gesture intervals
+// let its last response arrive several ticks *before* a repeated gesture.
+priv fn roam_echo(v: RoamSense, obs: [f64], mut m: [f64], mut b: RoamBeat) {
+    let pitch = obs[4]
+    let lift = if v.bow { -1.0 } else { std.f64.clamp(obs[5],0.0,1.25) }
+    if m[15] == 0.0 {
+        m[15] = 1.0
+        m[16] = obs[3]
+        for j in 0..3 {
+            m[20+j*3] = 0.0
+            m[21+j*3] = pitch
+            m[22+j*3] = lift
+        }
+    }
+    let k = 20+(v.age%3).to_u64()*3
+    b.head = -m[k]
+    b.pitch = m[k+1]
+    b.lift = m[k+2]
+    m[k] = std.f64.clamp(roam_angle(obs[3]-m[16]), -1.17, 1.17)
+    m[k+1] = pitch
+    m[k+2] = lift
+    if lift.abs() > 0.2 && m[17].abs() <= 0.2 {
+        let since = v.age.to_f64()+1.0-m[18]
+        if m[18] != 0.0 && since >= 9.0 && since <= 72.0 {
+            m[19] = since
+            m[29] = if lift < 0.0 { -1.0 } else { 1.0 }
+        }
+        m[18] = v.age.to_f64()+1.0
+    }
+    m[17] = lift
+    if v.event == RW_IMITATION && m[19] > 0.0 && m[8] > (if v.preview { 80.0 } else { 1800.0 }) {
+        let early = m[18]+m[19]-v.age.to_f64()-1.0
+        if early >= 0.0 && early < 6.0 { b.lift = m[29]*(6.0-early)/6.0 }
+    }
+}
+
+// Read the next patrol bearing only at a turn, never randomise per footstep.
+// Home pull prevents aimless migration. A stalker can deliberately leave it.
+priv fn roam_patrol(v: RoamSense, obs: [f64], mut m: [f64], mut b: RoamBeat) {
+    let period = 160 + v.seed%61
+    let phase = if v.preview { 0 } else { v.seed%79 }
+    let p = (v.age+phase)%period
+    let home = obs[8]*obs[8]+obs[9]*obs[9]
+    let radius: f64 = if v.preview { 3.75 } else { 13.5 }
+    if v.age == 0 { m[3] = v.yaw }
+    if home > radius*radius {
+        m[3] = std.f64.atan2(obs[8],obs[9])
+    } else if p == 0 || v.hit_wall {
+        let roll = (v.age%311+v.seed%149)%7
+        let sign: f64 = if roll%2 == 0 { 1.0 } else { -1.0 }
+        m[3] = roam_angle(m[3]+sign*(0.62+roll.to_f64()*0.22))
+    }
+    let pace: f64 = match v.kind {
+        RW_BIRCH => 0.083, RW_BELL => 0.052, RW_LAMP => 0.070, RW_PUPPET => 0.067,
+        RW_WIDOW => 0.054, RW_MOULT => 0.046, RW_GUEST => 0.084, _ => 0.076
+    }
+    let walk: i32 = match v.kind {
+        RW_WIDOW | RW_GUEST => 55, RW_PUPPET | RW_MOULT => 82, _ => 110
+    }
+    b.heading = m[3]
+    b.speed = pace
+    if v.kind == RW_PUPPET && p%23 >= 16 { b.speed *= 0.37 }
+    b.head = 0.40*std.f64.sin(v.age.to_f64()*0.027)
+    if p >= walk {
+        b.speed = 0.0
+        b.pose = 1
+        b.clock = p-walk
+        if b.clock == 18 {
+            b.sound = match v.kind {
+                RW_BELL => 6, RW_LAMP => 7, RW_WIDOW => 9, RW_MOULT => 10,
+                RW_PUPPET => 8, RW_GUEST => 11, _ => 0
+            }
+        }
+    }
+    if !v.visible || v.range > v.notice {
+        m[5] = 0.0
+        return
+    }
+    m[5] += 1.0
+    // Let a preview finish a few strides even though the operator is
+    // already looking straight at it. Closing the gap always takes priority.
+    if v.preview && v.age < 38 && v.range > v.near+1.6 && v.kind != RW_NEGATIVE {
+        b.head = std.f64.clamp(roam_angle(v.toward-v.yaw), -1.14, 1.14)*fig_ease(v.age,9,24)
+        return
+    }
+    // A passing stranger glances over. A sustained stare, running footfalls
+    // or a bright torch brings its whole body around.
+    let alert = v.running || v.lit || v.aim > 0.90 || v.range < v.near+4.0
+    if !alert && v.kind != RW_NEGATIVE && v.kind != RW_BIRCH {
+        b.head = std.f64.clamp(roam_angle(v.toward-v.yaw), -0.75, 0.75)
+        return
+    }
+    let gaze = m[5].to_i32()
+    b.sound = 0
+    b.speed = 0.0
+    b.heading = if gaze >= 14 { v.toward } else { v.yaw }
+    b.clock = gaze
+    roam_watch(v,mut b)
+    if v.kind == RW_NEGATIVE {
+        roam_echo(v,obs,mut m,mut b)
+        // Follow at a distance. If the player walks straight at it, let the
+        // gap close naturally rather than backing away from the trigger.
+        if v.range > v.near+4.0 && (v.walking || v.range > 17.0) {
+            b.speed = if v.running { 0.242 } else { 0.143 }
+            b.heading = v.toward
+        }
+    } else if v.kind == RW_GUEST {
+        // Graze, listen with the antlers upright, then dip back to the grass.
+        if gaze < 35 || (v.range > v.near+3.0 && gaze%172 < 121) {
+            b.pose = 1
+            b.clock = gaze%172
+            if b.clock == 23 { b.sound = 11 }
+        }
+    } else if v.kind == RW_WIDOW {
+        if gaze < 35 || v.range > v.near+3.0 {
+            b.pose = 1
+            if gaze%153 == 23 { b.sound = 9 }
+        }
+    } else if v.kind == RW_BIRCH {
+        // Averted eyes let it close the gap. It stops before the scare
+        // threshold so a player can still choose to give it room.
+        if v.aim < 0.80 && v.range > v.near+2.3 {
+            b.heading = v.toward
+            b.speed = 0.093
+        }
+    } else if v.kind == RW_MOULT {
+        if v.range > v.near+1.8 && gaze%114 < 80 {
+            b.pose = 1
+            b.clock = gaze%114
+            if b.clock == 23 { b.sound = 10 }
+        }
+    } else if v.kind == RW_BELL {
+        let toll = gaze%140
+        if v.range > v.near+2.8 && toll < 43 { b.speed = 0.051 }
+        else if toll >= 43 && toll < 101 {
+            b.pose = 1
+            b.clock = toll-43
+            if toll == 68 { b.sound = 6 }
+        }
+    } else if v.kind == RW_LAMP {
+        // Lift the cage as if comparing its light with a carried torch.
+        let inspect = gaze%144
+        if inspect < 68 {
+            b.pose = 1
+            b.clock = inspect
+            if inspect == 17 { b.sound = 7 }
+        } else if inspect >= 99 && v.range > v.near+3.0 {
+            b.speed = 0.058
+            b.heading = v.toward+(if v.seed%2 == 0 { 0.85 } else { -0.85 })
+        }
+    } else if v.kind == RW_PUPPET {
+        // It only drags itself along to the player's own footfalls.
+        if v.walking && v.range > v.near+1.8 {
+            b.speed = if gaze%23 < 16 { 0.083 } else { 0.026 }
+        } else {
+            b.pose = 1
+            if gaze%122 == 18 { b.sound = 8 }
+        }
+    }
+}
+
+// First close encounter. Most species hand the live rig straight over to
+// its familiar performance. The Walker can rush on all fours, and the Guest
+// can be disarmed by answering its bow.
+priv fn roam_normal(v: RoamSense, t: i32, mut m: [f64], mut b: RoamBeat) {
+    b.heading = v.toward
+    b.clock = t
+    if v.kind == RW_BIRCH {
+        roam_watch(v,mut b)
+        if t == 0 { b.sound = 1 }
+        if t >= 16 && t < 63 {
+            b.pose = 7
+            b.clock = std.num.min(t-16,63-t)
+            if t == 18 { b.sound = 3 }
+            if t >= 30 && t < 54 && v.range > 1.65 && v.visible {
+                b.speed = std.num.min(0.39,v.range-1.6)
+                b.result = b.result | RW_STRAIGHT
+            }
+        }
+        if t == 63 { b.sound = 2 }
+        if t >= 89 {
+            // Some simply leave once you stop following.
+            if v.seed%3 == 0 {
+                b.heading = v.toward+std.f64.PI
+                b.speed = 0.157
+                b.pose = 8
+            } else { b.result = 0 }
+        }
+        if t >= 147 { b.result = 0 }
+        return
+    }
+    if v.kind == RW_GUEST {
+        if t >= 17 && t <= 44 && v.bow && v.visible { m[6] = 1.0 }
+        if t >= 45 && m[6] > 0.0 {
+            b.pose = 4
+            b.clock = t-45+29
+            if t == 46 { b.sound = 11 }
+            if t > 76 {
+                b.pose = 0
+                b.heading = v.toward+2.20
+                b.speed = 0.115
+            }
+            if t >= 161 {
+                b.result = RW_LIVE | RW_RETURN
+                b.heading = m[3]
+                b.speed = 0.0
+                b.pose = 1
+                b.clock = t-161
+            }
+            return
+        }
+    }
+    b.result = b.result | RW_REVEAL
+}

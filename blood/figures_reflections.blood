@@ -38,18 +38,37 @@ priv fn fig_antlered_guest(v: Vision, mut state: [f64], mut cue: [f64], mut rows
     fig_root(mut cue, 0.0, z)
     if (t >= 47 && t <= 54) || (t >= 62 && t <= 100) { cue[10] = 1.0 }
 
-    let hip = 1.39 - 0.22*bow - 0.13*rush - 0.042*lift.abs()
+    let nod = fig_ease(t, 13, 30)-fig_ease(t, 47, 6)
+    let yaw = std.f64.clamp(v.face, -0.46, 0.46)*fig_ease(t, 3, 11)
+              + v.sign*0.48*(1.0-fig_ease(t, 3, 11))
+    let pitch = 0.135+1.30*nod+0.095*rush-0.18*fig_ease(t, 98, 6)
+    refl_guest(v, z, bow, rush, gait, lift, yaw, pitch, t >= 50, 0.0, mut rows)
+    if t == 0 { fig_sound(mut cue, 31, 0.69, 0.76) }
+    if t == 16 { fig_sound(mut cue, 36, 0.71, 0.48) }
+    if t == 42 { fig_sound(mut cue, 9, 0.56, 0.67) }
+    if t == 50 { fig_sound(mut cue, 8, 0.53, 0.86) }
+    if t == 68 { fig_sound(mut cue, 29, 0.62, 0.78) }
+    if t == 74 || t == 77 || t == 81 || t == 85 || t == 88 {
+        fig_sound(mut cue, 19, 0.78, 0.80)
+    }
+    if t == 90 {
+        fig_sound(mut cue, 31, 0.66, 0.92)
+        fig_fx(mut cue, 10, 0.0, 0.14, z, 7)
+    }
+    if t == 103 { fig_sound(mut cue, 35, 0.67, 0.73) }
+    28
+}
+
+priv fn refl_guest(v: Vision, z: f64, bow: f64, rush: f64, gait: f64, lift: f64,
+                   yaw: f64, pitch: f64, lit: bool, graze: f64, mut rows: [f64]) {
+    let hip = 1.39 - 0.22*bow - 0.13*rush - 0.042*lift.abs() - 0.24*graze
     let pelvis = z-0.18*bow-0.09*rush
-    let lean = 0.05+1.22*bow+0.36*rush
+    let lean = 0.05+1.22*bow+0.36*rush+0.47*graze
     let (forward, up) = std.f64.sin_cos(lean)
     let shoulder = hip+0.93*up
     let chest = pelvis+0.93*forward
     let skull_y = hip+1.38*up
     let skull_z = pelvis+1.38*forward
-    let nod = fig_ease(t, 13, 30)-fig_ease(t, 47, 6)
-    let yaw = std.f64.clamp(v.face, -0.46, 0.46)*fig_ease(t, 3, 11)
-              + v.sign*0.48*(1.0-fig_ease(t, 3, 11))
-    let pitch = 0.135+1.30*nod+0.095*rush-0.18*fig_ease(t, 98, 6)
     let skull = fig_pivot(0.0, skull_y, skull_z, yaw, pitch, 0.0)
     fig_box(mut rows, v, 0, 20, 0.0, hip+0.465*up, pelvis+0.465*forward, 0.47, 1.04, 0.35, 0.0, lean, 0.0)
     fig_box(mut rows, v, 1, 38, 0.0, shoulder, chest, 0.91, 0.33, 0.46, 0.0, lean, 0.0)
@@ -68,7 +87,7 @@ priv fn fig_antlered_guest(v: Vision, mut state: [f64], mut cue: [f64], mut rows
 
         // During the bow, both elbows flare as the wrists draw together.
         let (arm, hang) = std.f64.sin_cos(0.49*gait*side-0.30*bow-0.20*rush)
-        let (reach, lower) = std.f64.sin_cos(0.24+1.01*bow+0.47*rush+0.52*gait*side)
+        let (reach, lower) = std.f64.sin_cos(0.24+1.01*bow+0.47*rush+0.52*gait*side+0.81*graze)
         let elbow_x = side*(0.46+0.22*bow)
         let elbow_y = shoulder-0.67*hang
         let elbow_z = chest+0.67*arm
@@ -79,27 +98,13 @@ priv fn fig_antlered_guest(v: Vision, mut state: [f64], mut cue: [f64], mut rows
         fig_bone(mut rows, v, row+4, 39, elbow_x, elbow_y, elbow_z,
                  wrist_x, elbow_y-length*lower, elbow_z+length*reach, 0.117, 0.121)
         fig_part(mut rows, v, skull, row+5, 0, side*0.146, 0.032, 0.209, 0.154, 0.138, 0.033)
-        let eye: i32 = if t < 50 { 0 } else { 27 }
+        let eye: i32 = if lit { 27 } else { 0 }
         fig_part(mut rows, v, skull, row+6, eye, side*0.146, 0.032, 0.228, 0.045, 0.060, 0.016)
         refl_prong(mut rows, v, skull, row+7, 20, side, 0.157, 0.135, -0.04, 0.392, 0.39, -0.076, 0.102)
         refl_prong(mut rows, v, skull, row+8, 21, side, 0.373, 0.38, -0.075, 0.842, 0.535, -0.084, 0.086)
         refl_prong(mut rows, v, skull, row+9, 6, side, 0.828, 0.51, -0.082, 0.942, 0.847, -0.035, 0.058)
         refl_prong(mut rows, v, skull, row+10, 6, side, 0.545, 0.431, -0.078, 0.484, 0.764, 0.058, 0.063)
     }
-    if t == 0 { fig_sound(mut cue, 31, 0.69, 0.76) }
-    if t == 16 { fig_sound(mut cue, 36, 0.71, 0.48) }
-    if t == 42 { fig_sound(mut cue, 9, 0.56, 0.67) }
-    if t == 50 { fig_sound(mut cue, 8, 0.53, 0.86) }
-    if t == 68 { fig_sound(mut cue, 29, 0.62, 0.78) }
-    if t == 74 || t == 77 || t == 81 || t == 85 || t == 88 {
-        fig_sound(mut cue, 19, 0.78, 0.80)
-    }
-    if t == 90 {
-        fig_sound(mut cue, 31, 0.66, 0.92)
-        fig_fx(mut cue, 10, 0.0, 0.14, z, 7)
-    }
-    if t == 103 { fig_sound(mut cue, 35, 0.67, 0.73) }
-    28
 }
 
 // The visible rim is made of eight rails. Leaving the centre physically
@@ -142,6 +147,29 @@ priv fn fig_the_negative(v: Vision, mut state: [f64], mut cue: [f64], mut rows: 
     // A one-tick crouch must be visible even when the echo lands on an odd tick.
     if t <= 98 { cue[10] = 1.0 }
 
+    let h = refl_negative(v, z, run, stride, lift, yaw, pitch, crouch, jump,
+                          twist, point, snap, own, mut rows)
+    if t == 0 { fig_sound(mut cue, 34, 0.68, 0.45) }
+    if t == 24 { fig_sound(mut cue, 18, 0.58, 0.49) }
+    if t == 54 { fig_sound(mut cue, 48, 0.72, 0.76) }
+    if t == 61 {
+        fig_sound(mut cue, 33, 0.66, 0.56)
+        fig_fx(mut cue, 4, h.x, h.y, h.z, 7)
+    }
+    if t == 68 || t == 75 || t == 82 { fig_sound(mut cue, 41, 0.71, 0.80) }
+    if t == 94 { fig_sound(mut cue, 11, 0.52, 0.82) }
+    if t == 109 {
+        fig_sound(mut cue, 35, 0.74, 0.85)
+        fig_fx(mut cue, 4, h.x, h.y, h.z, 10)
+    }
+    if t >= 114 { 0 } else { 26 }
+}
+
+priv fn refl_negative(v: Vision, z: f64, run: f64, stride: f64, lift: f64,
+                      yaw: f64, pitch: f64, crouch: f64, jump: f64, twist: f64,
+                      point: f64, snap: f64, own: f64, mut rows: [f64]) -> FigPivot {
+    let t = v.tick
+    let mirror = 1.0-own
     let hip = 0.92+jump-0.21*crouch-0.06*stride*stride-0.07*std.num.min(jump, 1.0)
     let pelvis = z-0.10*crouch
     let lean = 0.38*crouch+0.14*run+0.12*point
@@ -195,21 +223,7 @@ priv fn fig_the_negative(v: Vision, mut state: [f64], mut cue: [f64], mut rows: 
         fig_bone(mut rows, v, row+6, nail, hand_x, hand_y, hand_z, hand_x+side*0.08*stab,
                  hand_y-length*bend, hand_z+length*tip, 0.044, 0.045)
     }
-
-    if t == 0 { fig_sound(mut cue, 34, 0.68, 0.45) }
-    if t == 24 { fig_sound(mut cue, 18, 0.58, 0.49) }
-    if t == 54 { fig_sound(mut cue, 48, 0.72, 0.76) }
-    if t == 61 {
-        fig_sound(mut cue, 33, 0.66, 0.56)
-        fig_fx(mut cue, 4, h.x, h.y, h.z, 7)
-    }
-    if t == 68 || t == 75 || t == 82 { fig_sound(mut cue, 41, 0.71, 0.80) }
-    if t == 94 { fig_sound(mut cue, 11, 0.52, 0.82) }
-    if t == 109 {
-        fig_sound(mut cue, 35, 0.74, 0.85)
-        fig_fx(mut cue, 4, h.x, h.y, h.z, 10)
-    }
-    if t >= 114 { 0 } else { 26 }
+    h
 }
 
 test "figure guest holds a returned bow and negative echoes a jump three ticks late" {

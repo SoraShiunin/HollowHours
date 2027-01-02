@@ -2,7 +2,7 @@ namespace hollow
 
 // The bridge refuses to start on a different game/host interface.
 @export("hour_abi")
-pub fn hour_abi() -> i32 { return 20201 }
+pub fn hour_abi() -> i32 { return 30000 }
 
 @export("hour_alive")
 pub fn hour_alive(hit: bool, online: bool, dead: bool, same_world: bool, actors_ok: bool) -> bool {

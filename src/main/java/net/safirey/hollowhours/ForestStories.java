@@ -135,7 +135,7 @@ final class ForestStories {
         List<Walker> walkers=new ArrayList<>();
         Vector forward=Scene.flat(here);
         for (Location at:spots) {
-            Walker walker=new Walker(e,at);
+            Walker walker=new Walker(e,at,walkers.size());
             if (!walker.face(at,forward,0,0)) return false;
             walkers.add(walker);
         }

@@ -1,0 +1,150 @@
+namespace hollow
+
+// The numbers here are the status IDs of the Spigot bridge.
+priv const SC_DARK: i32 = 1
+priv const SC_SLOW: i32 = 2
+priv const SC_WEAK: i32 = 3
+priv const SC_BLIND: i32 = 4
+priv const SC_FATIGUE: i32 = 5
+priv const SC_FROST: i32 = 6
+priv const SC_POISON: i32 = 7
+priv const SC_NAUSEA: i32 = 8
+priv const SC_FLOAT: i32 = 9
+priv const SC_HUNGER: i32 = 10
+
+@derive(Copy)
+priv struct ScareImpact {
+    tick: i32
+    damage: f64 = 0.0
+    status: i32 = 0
+    ticks: i32 = 0
+    amp: i32 = 0
+    push: f64 = 0.0
+    lift: f64 = 0.0
+    shot: i32 = 0
+}
+
+// The host calls this only after a successful scene step. Select one beat by
+// equality so late ticks never replay it. Short custom scenes still get a beat.
+@export("combat_scare")
+pub fn combat_scare(kind: i32, age: i32, limit: i32, mut out: [f64]) -> bool {
+    if out.len() < 7 { return false }
+    for i in 0..7 { out[i] = 0.0 }
+    if age < 1 || age > limit || kind < 0 || kind >= H_SCARES.to_i32() { return false }
+    let cue = match kind {
+        0 => ScareImpact { tick: 12, status: SC_WEAK, ticks: 64 }, // Wither skeleton
+        1 => ScareImpact { tick: 1, status: SC_DARK, ticks: 38 }, // Creepy sounds
+        CH_FOX => ScareImpact { tick: 4, status: SC_HUNGER, ticks: 68 },
+        CH_PICKAXE => ScareImpact { tick: 22, status: SC_FATIGUE, ticks: 48 }, // Stone breaks
+        CH_CRACKS => ScareImpact { tick: limit-limit/5, damage: 1.0, push: 0.12 },
+        CH_TORCH => ScareImpact { tick: limit/2, status: SC_DARK, ticks: 56 },
+        CH_HERD => ScareImpact { tick: 13, status: SC_SLOW, ticks: 34, amp: 1 },
+        CH_CROW => ScareImpact { tick: 22, status: SC_BLIND, ticks: 24 },
+        CH_PASSENGER => ScareImpact { tick: 5, status: SC_FROST, ticks: 72 },
+        H_WATCHER => ScareImpact { tick: limit-1, status: SC_BLIND, ticks: 25 },
+        CH_WINDOW => ScareImpact { tick: 8, status: SC_FROST, ticks: 64 },
+        CH_GUEST => ScareImpact { tick: limit-3, push: 0.14, lift: 0.08 }, // Third knock
+        CH_WOLF => ScareImpact { tick: 25, status: SC_WEAK, ticks: 52 },
+        CH_MESSAGE => ScareImpact { tick: 42, status: SC_FATIGUE, ticks: 54 },
+        CH_STEPS => ScareImpact { tick: std.num.min(9,limit-4), status: SC_SLOW, ticks: 32 },
+        CH_BED => ScareImpact { tick: 15, status: SC_WEAK, ticks: 66 },
+        CH_CHEST => ScareImpact { tick: 37, status: SC_HUNGER, ticks: 76, amp: 1 },
+
+        // No shove near a shaft. Cart arrival depends on track length and
+        // the skeleton boards 42 ticks before the end of the standard ride.
+        CH_PIT => ScareImpact { tick: 30, status: SC_SLOW, ticks: 28, amp: 1 },
+        CH_CART => ScareImpact { tick: limit-42, status: SC_FROST, ticks: 78 },
+        CH_ORE => ScareImpact { tick: 1, damage: 1.0, status: SC_FATIGUE, ticks: 46 },
+        CH_CRAWLER => ScareImpact { tick: 57, damage: 2.0, status: SC_SLOW, ticks: 25 },
+        CH_BIRCH => ScareImpact { tick: 56, status: SC_DARK, ticks: 36 },
+        CH_CAMP => ScareImpact { tick: 31, status: SC_FROST, ticks: 60 },
+        CH_CHILD => ScareImpact { tick: 66, status: SC_WEAK, ticks: 48 },
+        CH_GOLEM => ScareImpact { tick: 48, status: SC_FATIGUE, ticks: 72 },
+        CH_SOULS => ScareImpact { tick: 42, status: SC_SLOW, ticks: 46, amp: 1 },
+        CH_END => ScareImpact { tick: 60, status: SC_DARK, ticks: 48 },
+
+        // The Walkers turn together, steal a step, rush or regroup.
+        PROCESSION => ScareImpact { tick: 74, status: SC_SLOW, ticks: 46 },
+        BORROWED => ScareImpact { tick: 22, status: SC_SLOW, ticks: 22, amp: 1 },
+        BREAKAWAY => ScareImpact { tick: 67, damage: 1.0, push: 0.19 },
+        FOLD => ScareImpact { tick: 92, damage: 2.0, push: 0.16, lift: 0.12 },
+        SPLIT => ScareImpact { tick: 104, status: SC_NAUSEA, ticks: 76 },
+
+        // Scripted figures use their own animation ticks, independent of roaming.
+        34 => ScareImpact { tick: 82, status: SC_WEAK, ticks: 58, push: 0.14 }, // Third toll
+        35 => ScareImpact { tick: 109, status: SC_DARK, ticks: 50 }, // Eyes in the lantern
+        // Release before the animation's payoff to leave room for travel.
+        36 => ScareImpact { tick: 32, shot: SHOT_LIFT },
+        37 => ScareImpact { tick: 99, shot: SHOT_NEEDLE },
+        38 => ScareImpact { tick: 103, damage: 1.0, status: SC_FROST, ticks: 108 },
+        39 => ScareImpact { tick: 72, status: SC_POISON, ticks: 27 }, // Discarded shell
+        40 => ScareImpact { tick: 94, shot: SHOT_DIVER },
+        41 => ScareImpact { tick: 84, status: SC_DARK, ticks: 42 }, // Smoke
+        42 => ScareImpact { tick: 90, damage: 2.0, push: 0.23, lift: 0.14 },
+        43 => ScareImpact { tick: 109, status: SC_BLIND, ticks: 26 },
+        // The miner has a real melee hit. Gift applies Darkness on delivery.
+        _ => ScareImpact { tick: 1 }
+    }
+    if cue.status == 0 && cue.damage == 0.0 && cue.push == 0.0 && cue.lift == 0.0 && cue.shot == 0 { return false }
+    if age != std.num.max(1,std.num.min(cue.tick,limit-1)) { return false }
+    out[0] = cue.damage
+    out[1] = cue.status.to_f64()
+    out[2] = cue.ticks.to_f64()
+    out[3] = cue.amp.to_f64()
+    out[4] = cue.push
+    out[5] = cue.lift
+    out[6] = cue.shot.to_f64()
+    true
+}
+
+// A roaming reveal has its own clock. Wait for contact, and respect a
+// returned bow. Ordinary figures share the beats of the scripted versions.
+@export("combat_fright")
+pub fn combat_fright(kind: i32, event: i32, tick: i32, bow: bool, range: f64, mut out: [f64]) -> bool {
+    if out.len() < 7 || tick < 0 || range < 0.0 || range > 14.0 || roam_size(kind,event) < 1 { return false }
+    for i in 0..7 { out[i] = 0.0 }
+    if event == 0 && kind != RW_BIRCH {
+        if kind == RW_GUEST && bow { return false }
+        if (kind == RW_GUEST || kind == RW_WIDOW) && range > 4.0 { return false }
+        return combat_scare(kind,tick,120,mut out)
+    }
+    let response: i32 = match event {
+        RW_FOURTH => if tick == 16 { SC_DARK } else { 0 },
+        RW_DEAD => if tick == 66 { SC_SLOW } else { 0 },
+        RW_GATHERING => if tick == 21 { SC_WEAK } else { 0 },
+        RW_HUNT => if tick == 65 && range <= 3.5 { SC_SLOW } else { 0 },
+        RW_ABANDONED => if tick == 0 { SC_DARK } else { 0 },
+        RW_IMITATION => if tick == 46 { SC_BLIND } else { 0 },
+        _ => if tick == 46 && range <= 3.5 { SC_DARK } else { 0 }
+    }
+    if response == 0 { return false }
+    out[1] = response.to_f64()
+    out[2] = if response == SC_BLIND { 23.0 } else { 38.0 }
+    if event == RW_HUNT || event == 0 {
+        out[0] = 2.0
+        out[4] = if event == RW_HUNT { 0.5 } else { 0.27 }
+        out[5] = 0.14
+    }
+    true
+}
+
+test "scripted impact fires once per scene except the native melee hit and Gift" {
+    let out: [f64; 7] = [0.0; 7]
+    for i in 0..44 {
+        let kind = i.to_i32()
+        let mapped = kind != CH_ATTACK && kind != CH_CAT
+        assert combat_scare(kind,1,1,mut out) == mapped
+        let count: i32 = 0
+        for t in 0..121 {
+            if combat_scare(kind,t.to_i32(),120,mut out) {
+                count += 1
+                assert out[0] > 0.0 || out[2] > 0.0 || out[4] != 0.0 || out[6] > 0.0
+                assert out[0] <= 2.0 && out[2] <= 108.0 && out[4].abs() < 0.25
+            }
+        }
+        assert count == (if mapped { 1 } else { 0 })
+    }
+    assert combat_scare(CH_GUEST,41,44,mut out) && out[4] > 0.0
+    assert combat_scare(CH_CART,62,104,mut out) && out[1] == 6.0
+    assert !combat_scare(44,1,1,mut out) && out[1] == 0.0
+}

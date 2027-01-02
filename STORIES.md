@@ -1,6 +1,12 @@
-# HollowHours 2.2.0 • Story commands
+# HollowHours 3.0.0 • Story commands
+
+For free-roaming encounters, see the [eight creature and six special spawn commands](ROAMING.md). Story stages still use the commands below.
 
 Use an online player's exact name in place of Alex. Operators have `scares.force` by default. Tab completes actions, players, story IDs and stage numbers. Omit the slash at the console.
+
+**Previews can kill players in Survival or Adventure.** Use a disposable world away from valuables and other players. All [44 scripted scares](README.md#scare-reference) now have player effects by default. The Birch Walkers in Silent Forest can stay to fight after the scene. The Forgotten Miner can strike nearby players in stage 5, and the head drop in stage 3 of `gift` gives the target ten seconds of Darkness.
+
+For a first look without combat or direct player effects, set `player-effects.enabled` to `false` while the server is stopped. **Stage 4 of both `forgotten_miner` and `descent` still temporarily removes real torches.** Set `scares.last_torch.enabled` to `false` to skip the blackout in automatic play. Avoid forcing those stages. See [player effects and combat](README.md#player-effects-and-combat).
 
 ## Preview a finale
 
@@ -10,9 +16,7 @@ On a wide, flat clearing with three blocks of headroom, run
 /scare story force Alex end_knows_your_name 6
 ```
 
-Ten Endermen hold Alex's head. When they burst into crying obsidian fragments, a double stays behind. The preview works outside the End. It leaves the player's saved stage, response, counters and cooldowns alone.
-
-**Previews have real gameplay effects.** Stage 5 of `forgotten_miner` can kill nearby players. Stage 4 of both `forgotten_miner` and `descent` temporarily removes real torches. Stage 3 of `gift` gives the target ten seconds of Darkness on delivery. Other players can witness most scenes. Bedside signs are private.
+Ten Endermen hold Alex's head. When they burst into crying obsidian fragments, a double stays behind. The preview works outside the End. It leaves the player's saved stage, response, counters and cooldowns alone. Other players can witness most scenes. Bedside signs are private.
 
 ## Play a saved sequence
 
@@ -40,7 +44,7 @@ The playback commands bypass chance, waiting periods and action milestones. Name
 
 ## Stage reference
 
-Each row runs from left to right. The number in the column heading is the stage to pass to `force` or `start`.
+These 11 stories contain 65 stages. Each row runs from left to right. The number in the column heading is the stage to pass to `force` or `start`.
 
 | Story ID | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|---|
@@ -59,11 +63,11 @@ Each row runs from left to right. The number in the column heading is the stage 
 ## Seeing the new displays
 
 - Try `/scare story force Alex passenger 2` on a flat, dry floor. The wet steps leave a trail of cracking ice.
-- Try `/scare story force Alex silent_forest 6` near three visible tree trunks with space beside them. Watch the figures turn together.
+- Try `/scare story force Alex silent_forest 6` near three visible tree trunks with space beside them. Watch the figures turn together. Leave yourself an escape route for the Walkers that follow.
 - Try `/scare story force Alex descent 3` beneath a flat cave roof. The crawling figure folds its legs before dropping. In an Ice Caves biome its legs and landing effect change.
 - Use `/scare force Alex scarecrow` in an open field. Look away and back to see it move.
 
-The scene previews leave the saved story alone. Block displays are visual props. The Last Torch still affects real torches.
+The previews leave the saved story alone. The ice and moving figures use temporary block displays. The Last Torch still affects real torches.
 
 ## Moving Birch Walkers
 
@@ -77,13 +81,17 @@ These are standalone encounters. You can play them in any order, including befor
 | `/scare force Alex the_fold` | Keep the figure in sight, even when it disappears below eye level. |
 | `/scare force Alex the_split` | Keep your eyes on the centre of the group as the figures separate. |
 
-Moving right into a figure or blocking its path ends the encounter early. The figures never place real blocks. Their settings live under `scares` in [config.yml](src/main/resources/config.yml). Older installations use the bundled defaults for missing entries.
+Walking into a figure or blocking its path can cut the animation short. When the scene finishes, the Walkers can pursue you, create one-hit decoys and rush on all fours. You can [fight or escape](ROAMING.md#fighting-and-escaping). By default each Walker has 20 HP. Get more than 36 blocks away or stay out of sight for about 12 seconds to lose it.
+
+The figures never place real blocks. Their individual scene settings live under `scares` in [config.yml](src/main/resources/config.yml). Set `roaming.creatures.birch_walker.combat` to `false` to disable fights with Walkers in these scenes, Silent Forest and roaming encounters. Older installations use the bundled defaults for missing entries.
 
 ## Ten humanoid encounters
 
 These ten standalone encounters can play in any order. The commands leave story progress and cooldowns alone. Face straight across level ground with about ten blocks ahead and two clear blocks on either side. Give the Marionette, Chimney Man, Antlered Guest and Negative **four blocks of headroom**. The other six need **three**.
 
-Grass, flowers and ferns can stay in place. The figures walk on carpet and snow layers above firm ground. For two to seven layers of snow, allow an extra block overhead. Eight layers count as a full floor block. Avoid powder snow, water, hazards and solid obstacles along the route. Walking within 1.2 blocks of a figure or blocking its path ends the scene early.
+Grass, flowers and ferns can stay in place. The figures walk on carpet and snow layers above firm ground. For two to seven layers of snow, allow an extra block overhead. Eight layers count as a full floor block. Avoid powder snow, water, hazards and solid obstacles along the route. Walking within 1.2 blocks of a figure or blocking its path can cut the animation short.
+
+Seven figures can [stay and fight](ROAMING.md#fighting-and-escaping) after a natural or forced scene. The Seamstress, Diver and Chimney Man end with their scripted effects. All ten can affect players during the scene.
 
 | Command | What to try |
 |---|---|
@@ -95,7 +103,7 @@ Grass, flowers and ferns can stay in place. The figures walk on carpet and snow 
 | `/scare force Alex the_moult` | Keep the empty skin in view. Hold sneak as the creature walks away from it to bring on the head twitch sooner. |
 | `/scare force Alex the_diver` | Try dry ground. Watch for the gloves first, then look through the helmet’s glass after the heavy footsteps. |
 | `/scare force Alex chimney_man` | Follow the sections of the neck as they extend. Watch where the fire reappears when the chest goes dark. |
-| `/scare force Alex antlered_guest` | Crouch while the skull dips to return the bow. The visitor holds the pose a little longer before charging. |
+| `/scare force Alex antlered_guest` | Crouch while the skull dips. The scripted Guest holds the pose a little longer before charging. For a peaceful bow, use `/scare spawn Alex antlered_guest` and avoid attacking it. |
 | `/scare force Alex the_negative` | Jump, crouch or turn your head during the first two seconds. Watch the figure copy you three ticks later, then stand still. |
 
 All ten can appear naturally in the Overworld at night or when the light level at your feet is 5 or less. Two can also appear in bright daylight there. The Snow Widow needs a local temperature below 0.15 or snow at your feet. The Diver needs a storm. Forced previews skip the dimension, light and weather checks. They still need a clear route.
@@ -116,6 +124,7 @@ All 11 stories can progress in parallel for each player by default. Waiting for 
 
 Edit `plugins/HollowHours/config.yml` while the server is off. Existing files are preserved. Missing keys use the JAR defaults. The default `story` section contains one entry for each story ID.
 
+- `combat.enabled` disables the eight creatures’ fights when set to `false`. Scripted effects still apply. To turn off both, use `player-effects.enabled: false`. These settings apply to previews, saved stories and natural scenes. Switching off `roaming.enabled` alone stops natural patrols while leaving scripted fights active.
 - `story.enabled` controls automatic stories. `story.max-active` limits automatic starts per player, from 1 to 11. The default is 11. If your existing configuration says `max-active: 1`, set it to 11 to use the new default. Explicit commands bypass this limit. `story.start-chance-percent` controls the opening roll.
 - `story.<id>.enabled` and `cooldown-minutes` control each arc. Each numbered stage has `enabled`, `minimum-minutes` and `maximum-minutes`. Delays apply after that stage. The final stage uses the story cooldown instead. Disabled stages and stages tied to disabled scares are skipped in automatic play.
 - `story.price_of_greed.stages.<number>.diamonds` sets the cumulative ore thresholds. `story.price_of_greed.jitter-percent` varies the thresholds per player and run by up to 10%. The default is zero.

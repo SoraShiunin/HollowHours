@@ -1,7 +1,7 @@
 namespace hollow
 
-// Only an active miner may make a melee attack or receive a hit. Props
-// and ordinary witnesses never participate in combat, even during previews.
+// The miner is the only scripted mob using vanilla attack AI. The eight
+// roaming species use combat_think and a separate native weapon hitbox.
 @export("hour_miner")
 pub fn hour_miner(kind: i32, resolved: bool) -> bool {
     kind == CH_ATTACK && !resolved

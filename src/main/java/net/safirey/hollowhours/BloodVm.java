@@ -4,42 +4,82 @@ import com.dylibso.chicory.runtime.ExportFunction;
 import com.dylibso.chicory.runtime.Instance;
 import com.dylibso.chicory.runtime.Memory;
 import com.dylibso.chicory.wasm.Parser;
+import com.dylibso.chicory.wasm.WasmModule;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 
 /**
- * One import-free Wasm instance per plugin class loader. Only the server
+ * One active import-free Wasm instance per plugin class loader. Only the server
  * thread calls it. There are no callbacks into Bukkit during a Blood call.
  * Consequently frame slices can share one aligned arena between calls.
  */
 final class BloodVm {
     private static final int CAPACITY = 256 * 1024;
     private final Thread owner = Thread.currentThread();
-    private final Instance instance;
-    private final Memory memory;
-    private final int base;
+    private final WasmModule module;
+    private final ArrayList<Binding> bindings = new ArrayList<>();
+    private Instance instance;
+    private Memory memory;
+    private int base;
     private int used;
 
     BloodVm() {
-        try (InputStream module = BloodVm.class.getResourceAsStream("/hollow.wasm")) {
-            if (module == null) throw new IllegalStateException("Missing hollow.wasm");
-            instance = Instance.builder(Parser.parse(module)).build();
+        try (InputStream input = BloodVm.class.getResourceAsStream("/hollow.wasm")) {
+            if (input == null) throw new IllegalStateException("Missing hollow.wasm");
+            module = Parser.parse(input);
         } catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }
-        bind("__wasm_call_ctors").apply();
-        memory = instance.memory();
-        base = (int) bind("blood_alloc").apply(CAPACITY, 16)[0];
-        if (base <= 0) throw new IllegalStateException("Blood scratch allocation failed");
+        start();
+    }
+
+    private void start() {
+        Instance next = Instance.builder(module).build();
+        next.export("__wasm_call_ctors").apply();
+        int address = (int) next.export("blood_alloc").apply(CAPACITY, 16)[0];
+        if (address <= 0) throw new IllegalStateException("Blood scratch allocation failed");
+        for (Binding binding : bindings) binding.target = next.export(binding.name);
+        memory = next.memory();
+        base = address;
+        instance = next;
+    }
+
+    // The generated methods cache these handles. A trap retires the whole
+    // Blood instance, so all handles must switch together before the next call.
+    private final class Binding implements ExportFunction {
+        final String name;
+        ExportFunction target;
+
+        Binding(String name) {
+            this.name = name;
+            this.target = instance.export(name);
+        }
+
+        @Override public long[] apply(long... args) {
+            try {
+                return target.apply(args);
+            } catch (RuntimeException | Error failure) {
+                instance = null;
+                memory = null;
+                for (Binding binding : bindings) binding.target = null;
+                // Propagate the original failure without retrying the scene
+                // or copying partially written slices back to Java.
+                throw failure;
+            }
+        }
     }
 
     ExportFunction bind(String name) {
-        return instance.export(name);
+        Binding binding = new Binding(name);
+        bindings.add(binding);
+        return binding;
     }
 
     void begin() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Blood called off the server thread");
+        if (instance == null) start();
         used = 0;
     }
 

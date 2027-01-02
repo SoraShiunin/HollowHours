@@ -1,0 +1,136 @@
+namespace hollow
+
+// Relative surface heights are measured in sixteenths of a block. The
+// search radius is three blocks, so a valid sample can never reach 127.
+priv fn combat_passage(a: i32, b: i32) -> bool {
+    b >= -64 && b <= 64 && b >= a-18 && b <= a+18
+}
+
+// Both flanking columns must support the carrier. A single missing one
+// forces a square turn rather than slipping across a diagonal crack.
+priv fn combat_corner(a: i32, b: i32, side: i32) -> bool {
+    combat_passage(a,side) && combat_passage(b,side)
+        && side >= std.num.min(a,b)-2 && side <= std.num.max(a,b)+2
+}
+
+// One bounded breadth-first search over an observed 7x7 patch. No queries
+// into the host. dx/dy/dz point from the starting cell to the last observed
+// target. Hand = 0 on first contact, +/-1 while committed around an obstacle.
+// Return the first 12 or fewer cell indices, excluding the current cell.
+@export("combat_path")
+pub fn combat_path(start: i32, dx: f64, dy: f64, dz: f64, hand: i32,
+                   levels: [i32], mut path: [i32]) -> i32 {
+    if start < 0 || start >= 49 || levels.len() < 49 || path.len() < 12
+            || !std.f64.is_finite(dx) || !std.f64.is_finite(dy) || !std.f64.is_finite(dz) { return 0 }
+    let base = levels[start.to_u64()]
+    if base < -64 || base > 64 { return 0 }
+    let origin_x = start%7
+    let origin_z = start/7
+    let length = std.f64.sqrt(dx*dx+dz*dz)
+    let home = length+0.7*dy.abs()
+    if home < 0.6 { return 0 }
+    let sx: [i32; 8] = [1,0,-1,0,1,-1,-1,1]
+    let sz: [i32; 8] = [0,1,0,-1,1,1,-1,-1]
+    let queue: [i32; 49] = [0; 49]
+    let parent: [i32; 49] = [-1; 49]
+    let steps: [i32; 49] = [0; 49]
+    let first: u64 = 0
+    let last: u64 = 1
+    queue[0] = start
+    parent[start.to_u64()] = start
+    let nearest = start
+    let best: f64 = 1000000.0
+    let edge = start
+    let escape: f64 = 1000000.0
+    let reached = false
+    while first < last {
+        let cell = queue[first]
+        first += 1
+        let cx = cell%7
+        let cz = cell/7
+        let index = cell.to_u64()
+        let height = levels[index]
+        if cell != start {
+            let x = (cx-origin_x).to_f64()
+            let z = (cz-origin_z).to_f64()
+            let ex = dx-x
+            let ez = dz-z
+            let ey = dy-(height-base).to_f64()/16.0
+            if ex.abs() <= 0.5 && ez.abs() <= 0.5 && ey.abs() < 1.25 {
+                nearest = cell
+                reached = true
+                break
+            }
+            // Once a bypass is chosen, do not immediately reverse along the
+            // same wall because the target now lies just over our shoulder.
+            let side = x*dz-z*dx
+            let turn: f64 = if hand.to_f64()*side < -0.18*length { 6.5 } else { 0.0 }
+            let cost = std.f64.sqrt(ex*ex+ez*ez)+0.7*ey.abs()+0.28*steps[index].to_f64()+turn
+            if cost < best {
+                best = cost
+                nearest = cell
+            }
+            if (cx == 0 || cx == 6 || cz == 0 || cz == 6) && cost < escape {
+                escape = cost
+                edge = cell
+            }
+        }
+        for j in 0..8 {
+            let x = cx+sx[j]
+            let z = cz+sz[j]
+            if x < 0 || x >= 7 || z < 0 || z >= 7 { continue }
+            let n = z*7+x
+            let next = n.to_u64()
+            if parent[next] != -1 { continue }
+            let level = levels[next]
+            if !combat_passage(height,level) { continue }
+            if j >= 4 && (!combat_corner(height,level,levels[(cz*7+x).to_u64()])
+                       || !combat_corner(height,level,levels[(z*7+cx).to_u64()])) { continue }
+            parent[next] = cell
+            steps[next] = steps[index]+1
+            queue[last] = n
+            last += 1
+        }
+    }
+
+    // A broad wall can hide every route that makes immediate progress.
+    // In that case pick a reachable edge and continue on the next patch.
+    if !reached {
+        if edge != start && (best > home-0.8 || escape < best+0.65) { nearest = edge }
+        else if best >= home { return 0 }
+    }
+    let count = steps[nearest.to_u64()]
+    let node = nearest
+    while node != start {
+        let k = steps[node.to_u64()]-1
+        if k < 12 { path[k.to_u64()] = node }
+        node = parent[node.to_u64()]
+    }
+    std.num.min(count,12)
+}
+
+test "combat path turns around a trunk and refuses diagonal gaps" {
+    let terrain: [i32; 49] = [0; 49]
+    let path: [i32; 12] = [0; 12]
+    assert combat_path(24,0.0,0.0,2.0,0,terrain,mut path) == 2
+    assert path[0] == 31 && path[1] == 38
+    terrain[31] = 127
+    let n = combat_path(24,0.0,0.0,2.0,0,terrain,mut path)
+    assert n == 4 && path[3] == 38
+    assert path[0] == 23 || path[0] == 25
+    terrain[23] = 127
+    terrain[25] = 127
+    terrain[17] = 127
+    assert combat_path(24,0.0,0.0,2.0,0,terrain,mut path) == 0
+}
+
+test "combat path holds the chosen side of a long wall and climbs steps" {
+    let terrain: [i32; 49] = [0; 49]
+    let path: [i32; 12] = [0; 12]
+    for i in 28..35 { terrain[i] = 127 }
+    assert combat_path(24,0.0,0.0,4.0,1,terrain,mut path) == 3 && path[0] == 25
+    assert combat_path(24,0.0,0.0,4.0,-1,terrain,mut path) == 3 && path[0] == 23
+    terrain[31] = 16
+    assert combat_path(24,0.0,0.0,2.0,0,terrain,mut path) == 2
+    assert path[0] == 31 && path[1] == 38
+}

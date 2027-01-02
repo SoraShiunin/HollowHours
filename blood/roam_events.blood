@@ -1,0 +1,277 @@
+namespace hollow
+
+// The stalk and the abandoned prop are preparations. Only the reveal claims
+// a player's ordinary cooldown. A player can walk past either and never pay.
+priv fn roam_commit(v: RoamSense, mut m: [f64], mut b: RoamBeat) {
+    m[0] = v.age.to_f64()+1.0
+    b.result = b.result | RW_CLAIM
+}
+
+priv fn roam_fourth(v: RoamSense, obs: [f64], mut m: [f64], mut b: RoamBeat) {
+    if m[0] == 0.0 && v.allowed && v.visible && obs[12] <= v.near+0.65 {
+        roam_commit(v,mut m,mut b)
+    }
+    if m[0] == 0.0 {
+        // Waiting for someone to follow, the front Walker checks the trees.
+        b.heading = v.bearing
+        let travel = obs[8]*obs[8]+obs[9]*obs[9]
+        if travel < 144.0 && v.age%152 < 100 { b.speed = 0.066 }
+        if v.visible && v.range < v.notice { b.head = 0.67 }
+        return
+    }
+    let t = v.age+1-m[0].to_i32()
+    b.clock = t
+    b.pose = 2
+    b.group = 1
+    if t == 0 { b.sound = 2 }
+    // Leave time for the listener's own footsteps to stop.
+    if m[9] == 0.0 && ((!v.walking && t >= 8) || t >= 48) { m[9] = t.to_f64() }
+    if m[9] == 0.0 { return }
+    let beat = t-m[9].to_i32()
+    if beat == 4 || beat == 12 || beat == 19 { b.sound = 4 }
+    if beat >= 22 { b.head = -1.05 }
+    if beat == 30 { b.sound = 14 }
+    if beat >= 55 { b.result = 0 }
+}
+
+priv fn roam_dead(v: RoamSense, mut m: [f64], mut b: RoamBeat) {
+    b.pose = 3
+    b.clock = 0
+    if m[0] == 0.0 && v.visible && v.allowed && v.range <= v.near {
+        roam_commit(v,mut m,mut b)
+    }
+    if m[0] == 0.0 { return }
+    let t = v.age+1-m[0].to_i32()
+    b.clock = t
+    if t >= 40 { b.head = roam_angle(v.toward-v.yaw) }
+    if t == 42 { b.sound = 8 }
+    if t == 66 { b.sound = 1 }
+    if t >= 80 { b.heading = v.toward }
+    if t >= 94 && t < 124 && v.visible && v.range > 1.65 {
+        b.speed = 0.168
+        b.result = b.result | RW_STRAIGHT
+    }
+    if t >= 143 { b.result = 0 }
+}
+
+priv fn roam_gathering(v: RoamSense, obs: [f64], mut m: [f64], mut b: RoamBeat) {
+    if m[0] == 0.0 && v.allowed && v.visible && obs[12] <= v.near {
+        roam_commit(v,mut m,mut b)
+    }
+    if m[0] == 0.0 {
+        b.group = 1
+        if v.age%150 == 70 { b.sound = 6 }
+        return
+    }
+    let t = v.age+1-m[0].to_i32()
+    b.clock = t
+    b.group = 2
+    b.heading = v.toward
+    roam_watch(v,mut b)
+    if t == 0 { b.sound = 5 }
+    if t == 21 { b.sound = 6 }
+    if t == 43 { b.sound = 14 }
+    if t >= 62 { b.result = 0 }
+}
+
+priv fn roam_hunt(v: RoamSense, obs: [f64], mut m: [f64], mut b: RoamBeat) {
+    if m[1] == 0.0 && v.visible && v.allowed &&
+            ((v.aim > 0.93 && v.range <= 23.0) || v.range <= v.near+3.0) {
+        m[1] = v.age.to_f64()+1.0
+    }
+    if m[1] == 0.0 { b.pose = 1; return }
+    b.result = b.result | RW_PIN
+    let run = v.age+1-m[1].to_i32()
+    if m[0] == 0.0 {
+        if run == 0 { b.sound = 11 }
+        if obs[13] > 0.25 {
+            b.heading = obs[14]
+            if run > 9 {
+                b.pose = 8
+                b.speed = std.num.min(obs[13],0.258)
+                b.result = b.result | RW_STRAIGHT
+            }
+            // In a newly obstructed lane leave quietly and consume nothing.
+            if run >= 108 { b.result = 0 }
+            return
+        }
+        b.heading = v.toward
+        roam_watch(v,mut b)
+        // The player must have actually followed, not just looked at the deer.
+        if !v.allowed || !v.visible || obs[16] > 2.45 || v.range > v.near+2.25 { return }
+        roam_commit(v,mut m,mut b)
+        b.result = b.result | RW_RING
+    }
+    let t = v.age+1-m[0].to_i32()
+    b.clock = t
+    b.heading = v.toward
+    b.group = 2
+    b.pose = 4
+    if t == 0 { b.sound = 11 }
+    if t == 29 { b.sound = 5 }
+    if t >= 56 {
+        b.pose = 8
+        b.group = 3
+        if t == 56 { b.sound = 15 }
+        if t < 69 && v.visible && v.range > 1.8 { b.speed = 0.31 }
+        b.result = b.result | RW_STRAIGHT
+    }
+    if t >= 74 { b.result = 0 }
+}
+
+priv fn roam_lantern(v: RoamSense, obs: [f64], mut m: [f64], mut b: RoamBeat) {
+    if m[1] == 0.0 {
+        if !v.allowed || !v.visible || v.range > std.num.max(15.0,v.near+5.0) ||
+               (v.aim < 0.72 && v.range > v.near+2.0) {
+            roam_patrol(v,obs,mut m,mut b)
+            return
+        }
+        m[1] = v.age.to_f64()+1.0
+        m[2] = v.yaw
+    }
+    let t = v.age+1-m[1].to_i32()
+    b.result = b.result | RW_PIN
+    b.pose = 5
+    b.clock = t
+    b.heading = m[2]
+    if t > 47 {
+        b.heading = v.bearing
+        if t < 141 { b.speed = 0.116 }
+    }
+    if t == 3 { b.sound = 7 }
+    if m[0] == 0.0 {
+        if !v.allowed || t < 60 || !v.sees_lamp || obs[11] < 0.0 || obs[11] > std.num.min(v.near,4.7) { return }
+        roam_commit(v,mut m,mut b)
+        b.result = b.result | RW_SNUFF
+        // The empty cage becomes a head. Ask the host for a clear patch
+        // three blocks behind the witness, facing the same way as they are.
+        b.effect = 3
+        b.sound = 13
+    }
+    let s = v.age+1-m[0].to_i32()
+    b.clock = s
+    b.pose = 6
+    b.speed = 0.0
+    b.heading = if s == 0 { obs[3] } else { v.toward }
+    if s == 7 { b.sound = 14 }
+    if s == 18 { b.sound = 4 }
+    if s >= 44 { b.result = 0 }
+}
+
+priv fn roam_imitation(v: RoamSense, obs: [f64], mut m: [f64], mut b: RoamBeat) {
+    if m[0] == 0.0 {
+        if v.visible && v.range < 33.0 {
+            m[8] += 1.0
+            m[10] = v.toward
+            m[11] = 0.0
+        } else { m[11] += 1.0 }
+        if m[8] == 0.0 {
+            roam_patrol(v,obs,mut m,mut b)
+            return
+        }
+        b.result = b.result | RW_PIN
+        b.heading = m[10]
+        b.pose = 2
+        if v.visible { roam_echo(v,obs,mut m,mut b) }
+        let wait: f64 = if v.preview { 160.0 } else { 2400.0 }
+        let following = m[8] < wait
+        let gap = if following { v.near+4.0 } else { v.near+0.9 }
+        if v.range > gap && m[11] <= 65.0 {
+            b.speed = if v.range > gap+5.0 { 0.265 } else { 0.142 }
+        }
+        if following || !v.allowed || !v.visible || v.range > v.near { return }
+        roam_commit(v,mut m,mut b)
+        b.speed = 0.0
+        b.head = 0.0
+        b.pitch = 0.0
+        b.lift = 0.0
+    }
+    let t = v.age+1-m[0].to_i32()
+    b.clock = t
+    b.pose = 6
+    b.heading = v.toward
+    if t == 0 { b.sound = 12 }
+    if t >= 15 && t < 28 && v.visible && v.range > 1.8 { b.speed = 0.13 }
+    if t == 46 { b.sound = 5 }
+    if t == 52 { b.sound = 4 }
+    if t >= 81 { b.result = 0 }
+}
+
+// Observations 0..2 relative feet, 3..6 player yaw, pitch, lift and gaze,
+// 7 actor yaw, 8..9 home vector, 10 initial route heading, 11 lamp range,
+// 12 nearest visible member distance, 13..14 goal distance and heading,
+// 15 reserved, 16 clearing distance. Memory 0 stores claim tick+1, 1..14
+// hold phase/attention history, 15..29 are the Negative's mirror and rhythm.
+@export("roam_think")
+pub fn roam_think(kind: i32, event: i32, age: i32, seed: i32, flags: i32, radius: f64,
+                  obs: [f64], mut m: [f64], mut frame: [f64]) -> i32 {
+    if age < 0 || age > 1000000 || seed < 1 || roam_size(kind,event) < 1 ||
+            obs.len() < 17 || m.len() < 32 || frame.len() < 12 { return -1 }
+    if age == 0 {
+        for i in 0..32 { m[i] = 0.0 }
+    } else if (flags & 256) != 0 && m[0] == 0.0 {
+        // Never replay one player's posture onto a different observer.
+        m[5] = 0.0
+        for i in 15..30 { m[i] = 0.0 }
+    }
+    let v = roam_sense(kind,event,age,seed,flags,radius,obs)
+    let b = RoamBeat { heading: v.yaw, clock: age }
+    match event {
+        RW_FOURTH => roam_fourth(v,obs,mut m,mut b),
+        RW_DEAD => roam_dead(v,mut m,mut b),
+        RW_GATHERING => roam_gathering(v,obs,mut m,mut b),
+        RW_HUNT => roam_hunt(v,obs,mut m,mut b),
+        RW_ABANDONED => roam_lantern(v,obs,mut m,mut b),
+        RW_IMITATION => roam_imitation(v,obs,mut m,mut b),
+        _ => {
+            if m[0] == 0.0 && v.allowed && v.visible && v.range <= v.near {
+                roam_commit(v,mut m,mut b)
+            }
+            if m[0] != 0.0 && kind == RW_GUEST && m[6] > 0.0 && age.to_f64()+1.0-m[0] >= 221.0 {
+                roam_patrol(v,obs,mut m,mut b)
+                b.result = RW_LIVE | RW_RETURN
+            } else if m[0] == 0.0 { roam_patrol(v,obs,mut m,mut b) }
+            else { roam_normal(v,age+1-m[0].to_i32(),mut m,mut b) }
+        }
+    }
+    frame[0] = b.heading
+    frame[1] = b.speed
+    frame[2] = b.pose.to_f64()
+    frame[3] = b.clock.to_f64()
+    frame[4] = b.head
+    frame[5] = b.pitch
+    frame[6] = b.lift
+    frame[7] = b.sound.to_f64()
+    frame[8] = b.effect.to_f64()
+    frame[9] = if m[0] > 0.0 { age.to_f64()+1.0-m[0] } else { -1.0 }
+    frame[10] = b.group.to_f64()
+    frame[11] = v.near
+    b.result
+}
+
+// An actual companion has its own feet and heading, but shares the clock.
+// Stay in formation while travelling; a circle turns as a single gesture.
+@export("roam_companion")
+pub fn roam_companion(event: i32, yaw: f64, target_x: f64, target_z: f64,
+                      gap_x: f64, gap_z: f64, lead: [f64], mut out: [f64]) -> bool {
+    if lead.len() < 12 || out.len() < 12 || (event != RW_FOURTH && event != RW_GATHERING && event != RW_HUNT) {
+        return false
+    }
+    for i in 0..12 { out[i] = lead[i] }
+    out[7] = 0.0
+    out[8] = 0.0
+    let group = lead[10].to_i32()
+    let look = std.f64.atan2(target_x,target_z)
+    out[0] = yaw
+    out[1] = 0.0
+    if group == 0 {
+        let d = std.f64.sqrt(gap_x*gap_x+gap_z*gap_z)
+        out[0] = if d > 0.16 { std.f64.atan2(gap_x,gap_z) } else { lead[0] }
+        out[1] = if d > 0.16 { std.num.min(0.13,0.058+d*0.078) } else { lead[1] }
+    } else if group >= 2 {
+        out[0] = look
+        out[4] = std.f64.clamp(roam_angle(look-yaw),-1.10,1.10)
+        if group == 3 && lead[3] < 69.0 && (target_x*target_x+target_z*target_z) > 3.24 { out[1] = 0.31 }
+    }
+    true
+}

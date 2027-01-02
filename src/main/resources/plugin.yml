@@ -1,14 +1,18 @@
 name: HollowHours
-version: '2.2.0'
+version: '3.0.0'
 main: net.safirey.hollowhours.HollowHours
 api-version: '26.4'
-description: Forty-four scares and eleven persistent stories powered by Blood for Spigot 26.4.1
+description: Eight roaming creatures, six roaming encounters, forty-four scripted scares and eleven persistent stories powered by Blood for Spigot 26.4.1
 commands:
   scare:
-    description: Start a HollowHours encounter for an online player
+    description: Preview a scare, manage a story or test roaming creatures
     permission: scares.force
-    usage: /scare force <player> <scare|random> or /scare story <list|status|force|start|next|reset>
+    usage: |-
+      /scare force <player> <scare|random>
+      /scare story <list|status|force|start|next|reset>
+      /scare spawn [player] <creature|special> [variant]
+      /scare despawn [player]
 permissions:
   scares.force:
-    description: Force scares and manage saved player stories, including explicit disabled scenes
+    description: Force scares, manage saved stories, spawn or remove test creatures and preview disabled encounters
     default: op

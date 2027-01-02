@@ -1,0 +1,69 @@
+namespace hollow
+
+test "roaming combat uses both abilities then swings during cooldown or with abilities off" {
+    let kinds: [i32; 8] = [22,34,35,36,38,39,42,43]
+    let obs: [f64; 12] = [0.0,0.0,1.5,0.0,0.0,0.0,1.0,3.0,1.5,36.0,240.0,1.0]
+    let m: [f64; 16] = [0.0; 16]
+    let f: [f64; 18] = [0.0; 18]
+    for i in 0..8 {
+        for mode in 0..2 {
+            let flags: i32 = if mode == 0 { 7 } else { 1 }
+            let ticks: u64 = if mode == 0 { 200 } else { 36 }
+            let skills: i32 = 0
+            let melee = false
+            for t in 0..ticks {
+                // Strike the Negative once after it takes its counter stance.
+                obs[5] = if t > 0 && kinds[i] == 43 && f[2] == 2.0 && f[3] == 2.0 && f[4] == 0.0 { 2.0 } else { 0.0 }
+                let action = combat_think(kinds[i],t.to_i32(),0,flags,obs,mut m,mut f)
+                assert action > 0 && (action & CB_ALIVE) != 0
+                let slot = f[2].to_i32()
+                if mode == 1 { assert slot == 0 }
+                if (action & (CB_HIT | CB_BLINK | CB_ECHO | CB_CAST)) == 0 { continue }
+                assert f[3] == 2.0
+                if slot > 0 { skills = skills | (1 << slot) }
+                else if mode == 1 || skills == 6 {
+                    assert (action & CB_HIT) != 0 && f[8] == obs[7]
+                    melee = true
+                }
+            }
+            assert melee && skills == (if mode == 0 { 6 } else { 0 })
+        }
+    }
+}
+
+test "roaming Guest locks its charge and cannot hit through a wall, after a dodge or without sight" {
+    let obs: [f64; 12] = [0.0,0.0,6.0,0.0,0.0,0.0,1.0,3.0,6.0,36.0,240.0,1.0]
+    let m: [f64; 16] = [0.0; 16]
+    let f: [f64; 18] = [0.0; 18]
+    for scenario in 0..4 {
+        let hits: i32 = 0
+        for t in 0..55 {
+            // The first step at 31 is clear. On the next tick the body
+            // reports an obstacle, the target sidesteps, or sight is lost.
+            let flags: i32 = if scenario == 1 && t == 32 { 11 }
+                else if scenario == 3 && t >= 32 { 2 } else { 3 }
+            let dodge = scenario == 2 && t >= 32
+            obs[0] = if dodge { 1.5 } else { 0.0 }
+            obs[2] = if t < 32 { 6.0 } else if dodge { 0.0 } else { 1.5 }
+            obs[8] = if t < 32 { 6.0 } else { 1.5 }
+            let action = combat_think(42,t.to_i32(),0,flags,obs,mut m,mut f)
+            assert action > 0
+            if t == 31 { assert f[1] > 0.0 && f[7] == 0.0 }
+            if t >= 32 { assert f[0] == 0.0 }
+            if (action & CB_HIT) != 0 { hits += 1 }
+        }
+        assert hits == (if scenario == 0 { 1 } else { 0 })
+    }
+}
+
+test "roaming Negative counters only a real hit during its stance and only once" {
+    let obs: [f64; 12] = [0.0,0.0,2.0,0.0,0.0,0.0,1.0,3.0,2.0,36.0,240.0,1.0]
+    let m: [f64; 16] = [0.0; 16]
+    let f: [f64; 18] = [0.0; 18]
+    for t in 0..47 {
+        obs[5] = if t == 10 || t == 23 || t == 27 { 9.0 } else { 0.0 }
+        let action = combat_think(43,t.to_i32(),0,5,obs,mut m,mut f)
+        assert action > 0 && ((action & CB_HIT) != 0) == (t == 23)
+        if t == 23 { assert f[2] == 2.0 && f[8] == 4.5 && f[9] == SC_WEAK.to_f64() }
+    }
+}

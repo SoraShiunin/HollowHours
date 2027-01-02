@@ -14,7 +14,7 @@ final class Wild {
     static final int BIRCH=1, LOST=2, CAMP=3, CHILD=4, SMALL_CAMP=5, RETURN=6,
             ASK=7, FOUND=8, FOLLOWED=9, CRY=10, REVEAL=11, BASE=12,
             FOX=13, HERD=14, WATCHERS=15, TURN=16;
-    private static final Material[] PALETTE = {
+    static final Material[] PALETTE = {
             Material.BIRCH_LOG, Material.STRIPPED_DARK_OAK_LOG, Material.BLACK_CONCRETE,
             Material.OCHRE_FROGLIGHT, Material.SPRUCE_PLANKS, Material.RED_WOOL,
             Material.WHITE_WOOL, Material.BROWN_WOOL
@@ -121,13 +121,15 @@ final class Wild {
     static final class Walker {
         private final Encounter e;
         private final Location origin;
+        private final int index;
         private final BlockDisplay[] parts=new BlockDisplay[12];
         private final double[] pose=new double[parts.length*11];
         private final double[] previous=new double[pose.length];
 
-        Walker(Encounter e, Location at) {
+        Walker(Encounter e, Location at, int index) {
             this.e=e;
             this.origin=at;
+            this.index=index;
         }
 
         boolean face(Location feet, Vector toward, double gait, int ticks) {
@@ -144,7 +146,11 @@ final class Wild {
             if (Arrays.equals(previous,pose)) return true;
             if (!render(e,origin,parts,count,pose,ticks)) return false;
             System.arraycopy(pose,0,previous,0,pose.length);
-            return true;
+            if (e.kind!=Scare.BIRCH_WALKER) return true;
+            // The torso is yaw-only. Read its rotated +Z axis so the four
+            // frames of the circle's turn use Blood's actual intermediate yaw.
+            double yaw=Math.atan2(2*pose[8]*pose[10],1-2*pose[8]*pose[8]);
+            return e.stageFighter(Scare.BIRCH_WALKER,index,Scene.surface(feet.clone()),yaw);
         }
     }
 
@@ -159,7 +165,7 @@ final class Wild {
         Path p=path(e,scan,here,birch);
         e.watch(p.corner);
         e.watch(p.end);
-        Walker walker=birch ? new Walker(e,p.start) : null;
+        Walker walker=birch ? new Walker(e,p.start,0) : null;
         Villager child=birch ? null : child(e,p.start);
         String call=birch ? "minecraft:block.wood.break" : "minecraft:entity.villager.hurt";
         double[] frame=new double[5];

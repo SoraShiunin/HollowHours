@@ -1,0 +1,372 @@
+namespace hollow
+
+// The host handles contact. Move from the held tell into the blow over its
+// last fifth so the full reach is already visible on the first active tick.
+// Follow-through and recovery never move the root off the mob's feet.
+@derive(Copy)
+priv struct StrikeRig {
+    ability: i32
+    wind: f64
+    hit: f64
+    follow: f64
+    pulse: f64
+    step: f64
+    swing: f64
+    speed: f64
+}
+
+priv fn strike_ease(value: f64) -> f64 {
+    let x = std.f64.clamp(value, 0.0, 1.0)
+    x*x*(3.0-2.0*x)
+}
+
+// Angular sockets keep the segments at their authored lengths even when a
+// hand sweeps across the chest. Positive lift swings a resting arm forward.
+priv fn strike_tip(x: f64, y: f64, z: f64, length: f64, lift: f64, spread: f64) -> (f64, f64, f64) {
+    let (side, span) = std.f64.sin_cos(spread)
+    let (ahead, down) = std.f64.sin_cos(lift)
+    (x+length*side, y-length*span*down, z+length*span*ahead)
+}
+
+priv fn strike_birch(v: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let f = a.follow
+    let split = a.ability == 1
+    let fold: f64 = if a.ability == 2 { 0.84*w+h } else { 0.0 }
+    let tilt = if split { 0.56*w-0.42*h } else { -0.39*w+0.19*h }
+    let lean = if split { 0.044+0.21*w } else { 0.044+0.39*h+0.06*f }
+    let n = walker_body(0.0, 0.0, v.yaw, v.yaw+v.face, tilt, lean, fold, a.step, a.swing, mut rows)
+    // Keep the Walker's planted hands for the four-limbed rush.
+    if a.ability == 2 { return n }
+    let (x, y, z) = display_point(rows[12..22], 0.5, 0.5, 0.5)
+    let chest = x*v.fx+z*v.fz
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        // Fold the arms across the mask and then spread to either side for
+        // the doubles. In melee the long arms come down in a hooking arc.
+        let gait = 0.21*s*a.step*(1.0-w-h)
+        let arm = if split { 1.51*w+1.94*h } else { 2.45*w+1.11*h-0.46*f }
+        let hand = if split { 2.31*w+1.32*h } else { 2.93*w+1.42*h-0.56*f }
+        let out = if split { 0.29*w+1.35*h } else { 0.65*w+0.10*h }
+        let hook = if split { -1.07*w+1.22*h } else { -0.16*w-0.44*h-0.32*f }
+        let (ex,ey,ez) = strike_tip(0.28*s, y, chest, 0.695, arm+gait, s*out)
+        let (wx,wy,wz) = strike_tip(ex, ey, ez, 0.695, hand+gait, s*hook)
+        fig_bone(mut rows,v,5+4*i,1,ex,ey,ez,0.28*s,y,chest,0.105,0.115)
+        fig_bone(mut rows,v,13+2*i,1,wx,wy,wz,ex,ey,ez,0.101,0.111)
+    }
+    n
+}
+
+priv fn strike_bell(view: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let toll = a.ability == 1
+    let chime = a.ability == 2
+    let ring = if chime { 2.0*a.pulse-h } else { h-1.11*a.follow }
+    let shift = -0.07*a.swing-0.12*w+0.11*ring
+    let rise = -0.058*a.swing.abs()-0.12*w+0.08*ring
+    let bow = if toll { 0.93*w+0.16*h } else { 0.23*w+0.62*h-0.22*ring }
+    let cant = 0.11*a.step-0.45*w+0.51*ring
+    let strike = 0.32*a.swing+0.80*w-0.96*ring
+    let v = view
+    if w+h > 0.72 { v.tick = 82 }
+    light_keeper(mut rows,v,v.face,0.0,shift,rise,bow,cant,strike,
+                 0.34*a.step,-0.34*a.step,0.17*std.num.max(0.0,a.swing),0.17*std.num.max(0.0,-a.swing))
+    // The funeral chime holds the hands at prayer. The radial blast throws
+    // both sleeves wide. In melee the brass fist swings across the face.
+    if chime { return 27 }
+    let shoulder = 1.74+rise-0.10*bow
+    let chest = 0.19*bow
+    for i in 0..2 {
+        if i == 0 && !toll { continue }
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let row = 10+3*i
+        let lift = if toll { 0.25*w+1.48*h } else { -0.96*w+1.11*h-0.36*a.follow }
+        let curl = if toll { 1.78*w+1.62*h } else { 0.68*w+1.58*h-0.61*a.follow }
+        let spread = if toll { 0.66*w+1.20*h } else { 0.36*w-0.11*h }
+        let hook = if toll { -1.17*w+1.33*h } else { 0.58*w-0.78*h-0.32*a.follow }
+        let (ex,ey,ez) = strike_tip(shift+0.425*s,shoulder,chest,0.56,lift-0.12,s*(0.24+spread))
+        let (wx,wy,wz) = strike_tip(ex,ey,ez,0.526,0.36+curl,s*hook)
+        fig_bone(mut rows,v,row,3,shift+0.425*s,shoulder,chest,ex,ey,ez,0.256,0.283)
+        fig_bone(mut rows,v,row+1,50,ex,ey,ez,wx,wy,wz,0.236,0.267)
+        fig_box(mut rows,v,row+2,13,wx,wy-0.072,wz,0.177,0.232,0.19,0.0,-curl,-s*hook)
+    }
+    27
+}
+
+priv fn strike_lamp(v: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let f = a.follow
+    let flare = a.ability == 1
+    let pull = a.ability == 2
+    let sway = -0.052*a.swing+0.13*w-0.10*h
+    let dip = 0.21*w+0.11*f
+    let shoulder = 1.89-0.044*a.step.abs()-1.19*dip
+    let chest = 0.04+0.19*w+0.24*h-0.21*f
+    light_cuirass(mut rows,v,0.0,sway,a.swing,a.step,shoulder,chest,dip)
+    // The cage and fingers share the handle. Hold it up for the blackout,
+    // offer it and pull it back, or swing it like a mace across the target.
+    let x: f64 = 0.674
+    let y: f64 = -0.714
+    let z = 0.216+0.15*a.step
+    let roll = -0.08*a.swing
+    let pitch = -0.19*a.step
+    if flare {
+        x -= 0.45*w+0.67*h
+        y += 0.65*w+1.50*h
+        z += 0.44*w+0.40*h
+        roll += 0.25*w-0.17*h+0.26*f
+    } else if pull {
+        x -= 0.43*w+0.60*h
+        y += 0.67*w+1.05*h-0.31*f
+        z += 0.84*w+0.60*h-0.47*f
+        pitch += 0.23*w-0.43*h+0.71*f
+    } else {
+        x += 0.60*w-0.57*h-0.46*f
+        y += 0.87*w+0.66*h-0.26*f
+        z += -0.51*w+0.95*h-0.35*f
+        roll += 0.55*w-0.16*h-0.47*f
+        pitch += 0.31*w-0.91*h+0.39*f
+    }
+    let grab = if pull { w+h-0.59*f } else { 0.64*w }
+    light_arm(mut rows,v,15,1.0,sway+0.302,shoulder,chest,sway+x,shoulder+y,chest+z)
+    light_arm(mut rows,v,12,-1.0,sway-0.302,shoulder,chest,
+              sway-0.389+0.19*grab,shoulder-1.086+1.14*grab,chest+0.111+0.85*grab-0.211*a.step)
+    let cage = fig_pivot(sway+x,shoulder+y,chest+z,v.face*0.41,pitch,roll)
+    let dark: i32 = if flare && h > 0.21 { 6 } else if flare && w > 0.8 { 0 } else { -1 }
+    light_cage(mut rows,v,cage,dark)
+    28
+}
+
+priv fn strike_puppet(v: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let f = a.follow
+    let yank = a.ability == 1
+    let cut = a.ability == 2
+    let close = if cut { a.pulse } else { h }
+    let m = PuppetForm {
+        x: 0.043*a.swing, z: 0.0, hip: 0.98-0.09*std.num.max(0.0,a.swing)-0.25*w-0.10*f
+        lean: 0.06+0.17*a.speed-0.29*w+0.64*close-0.23*f
+        nod: 0.10+0.58*w-0.17*close, cant: 0.21-0.15*a.step+0.44*w-0.56*close
+        yaw: v.face, jaw: 0.047+0.051*a.step.abs()+0.16*close
+        crumple: 0.0, grab: 0.0, hang: 0.0, rise: 0.0, step: a.step, swing: a.swing
+        fall: 0.0, bar_y: 3.65-0.32*w+0.19*close
+    }
+    let cue: [f64; 12] = [0.0; 12]
+    thread_body(v, m, mut cue, mut rows)
+    let (forward,up) = std.f64.sin_cos(m.lean)
+    let shoulder = m.hip+0.68*up
+    let chest = 0.68*forward
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let row = 12+8*i
+        let idle = 1.0-w-h
+        let upper = 0.44*s*a.step*idle
+        let lower = 0.51*s*a.step*idle
+        let out = 1.03*idle
+        let hand = 2.55*idle
+        if yank {
+            upper += 1.33*w+2.01*h-1.29*f
+            lower += 1.67*w+2.76*h-0.57*f
+            out += 0.13*w+0.73*h
+            hand -= 0.44*w+0.53*h
+        } else if cut {
+            // Stagger the wrists vertically so the forearms pass each other.
+            upper += 1.16*(w+h)+0.26*s*close
+            lower += 1.68*(w+h)+0.11*s*close
+            out += 1.05*(w+h)-1.12*close
+            hand += 0.87*(w+h)-1.95*close
+        } else {
+            upper += 2.44*w+1.19*h-0.48*f
+            lower += 2.79*w+1.53*h-0.86*f
+            out += 0.84*w+0.12*h
+            hand -= 0.33*w+0.57*h
+        }
+        let sx = m.x+s*0.248
+        let (ex,ey,ez) = strike_tip(sx,shoulder,chest,0.42,upper,s*out)
+        let (wx,wy,wz) = strike_tip(ex,ey,ez,0.445,lower,s*hand)
+        fig_bone(mut rows,v,row,5,sx,shoulder,chest,ex,ey,ez,0.124,0.14)
+        fig_bone(mut rows,v,row+1,20,ex,ey,ez,wx,wy,wz,0.105,0.105)
+        fig_box(mut rows,v,row+2,7,wx,wy,wz,0.15,0.18,0.15,0.0,-0.9*close,s*(0.35+0.74*w))
+        thread_cord(mut rows,v,row+3,18,0.0,s*0.81,m.bar_y,wx,wy,wz)
+    }
+    28
+}
+
+priv fn strike_widow(view: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let f = a.follow
+    let frost = a.ability == 1
+    let shard = a.ability == 2
+    let kneel = if frost { 0.81*w } else { 0.34*w }
+    let y = 0.075-0.62*kneel+0.12*h-0.16*f
+    let z = 0.39*h-0.22*f
+    let train = 0.12+0.21*a.speed+0.26*h-0.11*f
+    let v = view
+    v.tick = (10.0*w+29.0*h).to_i32()
+    widow_body(mut rows,v,y,z,train,w-h,0.93*w,h,w+h,h,0.0,0,kneel)
+    if frost {
+        // A brief collapse of the veil precedes the relocation. Reassemble
+        // immediately at the new location and hold the scream for the aura.
+        widow_shatter(mut rows,v,0.88*w*w*w)
+    } else if shard {
+        // Lift one shard-bearing hand above the veil and fling it downward.
+        widow_arm(mut rows,v,19,1.0,y,z,0.147+0.49*w-0.09*h,
+                  y+1.425+1.12*w+0.45*h-0.51*f,z+0.411+0.51*h-0.27*f,w+h,h)
+    }
+    28
+}
+
+priv fn strike_moult(view: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let f = a.follow
+    let v = view
+    if a.ability == 1 {
+        // Reuse the moment the spine tears free, before the scripted scene
+        // walks away. The duplicate itself has a separate world anchor.
+        v.tick = (20.0*w+34.0*h).to_i32()
+        let state: [f64; 16] = [0.0; 16]
+        let cue: [f64; 12] = [0.0; 12]
+        return fig_the_moult(v,mut state,mut cue,mut rows)
+    }
+    let venom = a.ability == 2
+    let rig = RoamRig {
+        pose: 0, tick: 0, step: a.step, swing: a.swing, motion: a.speed
+        habit: if venom { w+h } else { 0.0 }, alert: 0.0, rush: 0.0, breath: 0.0
+    }
+    let n = roam_moult(v,rig,mut rows)
+    for i in 0..2 {
+        if i == 0 && !venom { continue }
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let row = 12+5*i
+        let lift = if venom { (1.42+0.47*s)*w+(1.33+0.23*s)*h-0.41*f } else { -0.83*w+1.13*h-0.43*f }
+        let hook = if venom { 1.10*w-0.46*h-0.50*f } else { 0.65*w-0.31*h }
+        let gait = 0.26*s*a.step*(1.0-w-h)
+        let (ex,ey,ez) = strike_tip(0.424*s,1.974,0.028,0.57,gait+lift,s*(0.39*w-0.13*h))
+        let (wx,wy,wz) = strike_tip(ex,ey,ez,0.53,gait+1.49*h+2.01*w-0.52*f,s*hook)
+        let (tx,ty,tz) = strike_tip(wx,wy,wz,0.21,0.26+1.36*h+w,-s*(0.14+0.5*f))
+        let sleeve = 1.0-w-h
+        fig_bone(mut rows,v,23+4*i,1,0.424*s,1.974,0.028,ex,ey-0.56*sleeve*std.f64.cos(gait),
+                 ez+0.56*sleeve*std.f64.sin(gait),0.195,0.348)
+        fig_bone(mut rows,v,row,8,0.424*s,1.974,0.028,ex,ey,ez,0.089,0.103)
+        fig_bone(mut rows,v,row+1,6,ex,ey,ez,wx,wy,wz,0.082,0.095)
+        fig_bone(mut rows,v,row+2,8,wx,wy,wz,tx,ty,tz,0.066,0.062)
+    }
+    n
+}
+
+priv fn strike_guest(v: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let f = a.follow
+    let ram = a.ability == 1
+    let stomp = a.ability == 2
+    let bow = if ram { 0.72*w+0.61*h } else { 0.91*h-0.34*f }
+    let rush = if ram { 0.38*w+h } else { 0.32*h }
+    let gait = if stomp { a.step*(1.0-w-h)+0.91*(w+h) } else { a.step }
+    let lift = if stomp { a.swing*(1.0-w-h)+2.23*w } else { a.swing }
+    // Antlers draw back, rake downward, then roll up out of the follow-through.
+    let yaw = std.f64.clamp(v.face,-0.58,0.58)*(1.0-w-h)+0.34*w-0.43*f
+    let pitch = if ram { 0.135+1.05*w+1.41*h } else { 0.135-0.49*w+1.34*h-0.62*f }
+    refl_guest(v,0.0,bow,rush,gait,lift,yaw,pitch+0.052*a.step,w+h>0.63,0.0,mut rows)
+    28
+}
+
+priv fn strike_negative(view: Vision, a: StrikeRig, mut rows: [f64]) -> i32 {
+    let w = a.wind
+    let h = a.hit
+    let f = a.follow
+    let flank = a.ability == 1
+    let guard = a.ability == 2
+    let crouch = if guard { 0.16*w+0.63*h } else { 0.91*w+0.24*f }
+    let twist = if flank { -1.47*w+1.41*h } else { 0.78*w+1.56*h-0.28*f }
+    let yaw = if flank { 1.53*w-0.42*h } else { view.face-0.36*w+0.25*h }
+    let jump: f64 = if flank { 0.23*(h-f) } else { 0.0 }
+    let v = view
+    v.tick = if h > 0.52 { 94 } else if w+h > 0.4 { 61 } else { 0 }
+    let rim = refl_negative(v,0.0,a.speed,a.step,a.swing,yaw,0.22*w-0.24*h,crouch,jump,
+                            twist,h-0.21*f,h-0.36*f,w+h,mut rows)
+    if guard {
+        // The off hand shields the mirror, then opens as the other nail stabs.
+        let row: u64 = 15
+        let (ax,ay,az) = display_point(rows[166..176],0.5,0.0,0.5)
+        let sx = ax*v.fz-az*v.fx
+        let sz = az*v.fz+ax*v.fx
+        let (ex,ey,ez) = strike_tip(sx,ay,sz,0.431,
+                                    -0.44*a.step+0.17*crouch+1.49*w,-0.163-0.12*w)
+        let (hx,hy,hz) = strike_tip(ex,ey,ez,0.427,
+                                    0.18+0.23*crouch-0.43*a.step+2.47*w+0.61*h,0.78*w-0.82*h)
+        fig_bone(mut rows,v,row,0,sx,ay,sz,ex,ey,ez,0.142,0.148)
+        fig_bone(mut rows,v,row+1,42,ex,ey,ez,hx,hy,hz,0.106,0.122)
+        fig_box(mut rows,v,row+2,0,hx,hy,hz,0.133,0.145,0.156,0.0,-w,h)
+        fig_bone(mut rows,v,row+3,47,hx,hy,hz,hx+0.10*w,hy-0.12+0.20*w,hz+0.03,0.044,0.045)
+    }
+    if rim.y > 0.0 { 26 } else { 0 }
+}
+
+@export("combat_pose")
+pub fn combat_pose(kind: i32, ability: i32, phase: i32, progress: f64, stride: f64, motion: f64,
+                   yaw: f64, head: f64, mut rows: [f64]) -> i32 {
+    if rows.len() < 308 || ability < 0 || ability > 2 || phase < 0 || phase > 3
+        || !std.f64.is_finite(progress) || !std.f64.is_finite(stride) || !std.f64.is_finite(motion)
+        || !std.f64.is_finite(yaw) || !std.f64.is_finite(head) { return 0 }
+    let span = roam_foot_span(kind)
+    if span == 0.0 { return 0 }
+    let p = std.f64.clamp(progress,0.0,1.0)
+    if phase == 0 || (phase == 1 && p == 0.0) || (phase == 3 && p == 1.0) {
+        return roam_pose(kind,0,0,stride,motion,yaw,head,0.0,0.0,mut rows)
+    }
+    let speed = std.f64.clamp(motion,0.0,1.0)
+    let (step,swing) = fig_stride(std.f64.clamp(stride,0.0,1000000.0),span)
+    let snap = if phase == 1 { strike_ease((p-0.8)*5.0) } else { 1.0 }
+    let wind = strike_ease(1.56*p)*(1.0-snap)
+    let hit = if phase == 3 { 1.0-strike_ease(p) } else { snap }
+    let follow = if phase == 1 { 0.0 } else if phase == 2 { strike_ease(p) } else { hit }
+    // Chimes and scissors strike at 0, 1/3 and 2/3 of the active window.
+    let pulse = if phase == 1 { hit } else if phase == 2 && p < 0.83333333 {
+        0.5+0.5*std.f64.cos(18.84955592153876*p)
+    } else { 0.0 }
+    let rig = StrikeRig { ability, wind, hit, follow, pulse, step: speed*step, swing: speed*swing, speed }
+    let v = fig_sample(0)
+    let (fx,fz) = std.f64.sin_cos(yaw)
+    v.fx = fx
+    v.fz = fz
+    v.yaw = yaw
+    v.face = std.f64.clamp(head,-1.32,1.32)
+    match kind {
+        RW_BIRCH => strike_birch(v,rig,mut rows),
+        RW_BELL => strike_bell(v,rig,mut rows),
+        RW_LAMP => strike_lamp(v,rig,mut rows),
+        RW_PUPPET => strike_puppet(v,rig,mut rows),
+        RW_WIDOW => strike_widow(v,rig,mut rows),
+        RW_MOULT => strike_moult(v,rig,mut rows),
+        RW_GUEST => strike_guest(v,rig,mut rows),
+        RW_NEGATIVE => strike_negative(v,rig,mut rows),
+        _ => 0
+    }
+}
+
+test "combat rigs keep valid display rows through windup, contact and recovery" {
+    let rows: [f64; 308] = [0.0; 308]
+    let kinds: [i32; 8] = [22,34,35,36,38,39,42,43]
+    let counts: [i32; 8] = [16,27,28,28,28,28,28,26]
+    for i in 0..8 {
+        for move_id in 0..3 {
+            for phase in 1..4 {
+                let p: f64 = if phase == 2 { 0.0 } else { 0.67 }
+                let n = combat_pose(kinds[i],move_id.to_i32(),phase.to_i32(),p,0.46,0.81,-0.73,0.32,mut rows)
+                assert n == counts[i]
+                for j in 0..n.to_u64() {
+                    let k = j*11
+                    assert rows[k+1] > 0.0 && rows[k+2] > 0.0 && rows[k+3] > 0.0
+                    for col in 0..11 { assert std.f64.is_finite(rows[k+col]) }
+                }
+            }
+        }
+    }
+}

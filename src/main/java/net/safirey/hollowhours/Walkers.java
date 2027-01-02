@@ -81,12 +81,14 @@ final class Walkers {
         Location eye=e.player.getEyeLocation();
         Vector aim=target.toVector().subtract(eye.toVector());
         double alignment=aim.lengthSquared()>0 ? eye.getDirection().dot(aim.normalize()) : 1;
-        int mask=Blood.walker_tick(e.kind.ordinal(),tick,feet.getX()-anchor.getX(),feet.getY()-anchor.getY(),
-                feet.getZ()-anchor.getZ(),alignment,memory,frame);
+        double x=feet.getX()-anchor.getX(), y=feet.getY()-anchor.getY(), z=feet.getZ()-anchor.getZ();
+        int mask=Blood.walker_tick(e.kind.ordinal(),tick,x,y,z,alignment,memory,frame);
+        if (mask==0 && tick>0 && Apparitions.observerStayed(x,y,z,memory)) e.finishedReveal=true;
         if (mask<=0) return false;
         for (int i=0;i<figures.length;i++) {
             if ((mask & (1<<i))==0) {
                 if (figures[i]!=null) {
+                    e.unstageFighter(i);
                     for (BlockDisplay part:figures[i].parts) e.retireProp(part);
                     figures[i]=null;
                 }
@@ -94,11 +96,14 @@ final class Walkers {
             }
             int k=i*ROW;
             if (figures[i]==null) figures[i]=new Figure();
-            if (!figures[i].apply(k)) return false;
+            Location root=anchor.clone().add(frame[k],0,frame[k+1]);
+            if (!Scene.loaded(root)) return false;
+            double lift=Scene.coverLift(root);
+            if (!figures[i].apply(k,lift)) return false;
+            if (!figures[i].stage(i,root.add(0,lift,0),frame[k+2])) return false;
             int cue=(int)frame[k+9];
             if (cue!=0) {
                 Location source=anchor.clone().add(frame[k],0,frame[k+1]);
-                if (!Scene.loaded(source)) return false;
                 e.world.playSound(source,CUES[cue],SoundCategory.AMBIENT,
                         volume*(float)frame[k+11],(float)frame[k+10]);
             }
@@ -110,13 +115,23 @@ final class Walkers {
         private final BlockDisplay[] parts=new BlockDisplay[16];
         private final double[] lastInput=new double[9];
         private double[] previous=new double[parts.length*11], pose=new double[previous.length];
-        private double lastLift;
+        private double lastLift, stagedYaw;
+        private Location staged;
 
-        boolean apply(int k) {
+        // Blood can advance the feet between two interpolated display frames.
+        // Only a new position or turn needs to move the actual target.
+        boolean stage(int index, Location feet, double yaw) {
+            if (feet.equals(staged) && stagedYaw==yaw) return true;
+            if (!e.stageFighter(Scare.BIRCH_WALKER,index,feet,yaw)) return false;
+            staged=feet;
+            stagedYaw=yaw;
+            return true;
+        }
+
+        boolean apply(int k, double lift) {
             boolean fresh=parts[0]==null;
             int ticks=fresh ? 0 : (int)frame[k+12];
             if (ticks<0) return true;
-            double lift=Scene.coverLift(anchor.clone().add(frame[k],0,frame[k+1]));
             if (!fresh && lift==lastLift && Arrays.equals(lastInput,0,9,frame,k,k+9)) return true;
             int count=Blood.walker_pose(frame[k],frame[k+1],frame[k+2],frame[k+3],frame[k+4],
                     frame[k+5],frame[k+6],frame[k+7],frame[k+8],pose);

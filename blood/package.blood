@@ -1,7 +1,7 @@
 Package {
     name: "hollow"
-    version: "2.2.0"
-    toolchain: "0.0.26"
+    version: "3.0.0"
+    toolchain: "0.0.30"
     caps: []
-    ffi: Ffi { symbols: ["hour_*", "story_*", "cave_*", "home_*", "omen_*", "creature_*", "wood_*", "echo_*", "walker_*", "figure_*"] }
+    ffi: Ffi { symbols: ["hour_*", "story_*", "cave_*", "home_*", "omen_*", "creature_*", "wood_*", "echo_*", "walker_*", "figure_*", "roam_*", "combat_*"] }
 }

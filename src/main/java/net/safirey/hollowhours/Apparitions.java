@@ -12,9 +12,9 @@ import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.util.Vector;
 
-/** Spigot bindings for the ten Blood figures. No living actors or real blocks. */
-final class Apparitions {
-    private static final Material[] MATERIAL = {
+/** Spigot bindings for the ten Blood figures and their scripted poses. */
+final class Apparitions implements AttackFlight.Emitter {
+    static final Material[] MATERIAL = {
             Material.BLACK_CONCRETE, Material.BLACKSTONE, Material.DEEPSLATE_TILES, Material.GRAY_WOOL,
             Material.SMOOTH_BASALT, Material.PALE_OAK_PLANKS, Material.BONE_BLOCK, Material.QUARTZ_BLOCK,
             Material.CALCITE, Material.WHITE_WOOL, Material.IRON_BLOCK, Material.HEAVY_CORE,
@@ -32,7 +32,7 @@ final class Apparitions {
             Material.OBSIDIAN, Material.PINK_TERRACOTTA, Material.PURPLE_WOOL, Material.PALE_OAK_LOG,
             Material.LAPIS_BLOCK, Material.CHISELED_TUFF, Material.OCHRE_FROGLIGHT, Material.CHISELED_QUARTZ_BLOCK
     };
-    private static final Sound[] SOUND = {
+    static final Sound[] SOUND = {
             null, Sound.BLOCK_BELL_USE, Sound.BLOCK_BELL_RESONATE,
             Sound.BLOCK_CHAIN_HIT, Sound.BLOCK_LANTERN_BREAK, Sound.ITEM_FLINTANDSTEEL_USE,
             Sound.BLOCK_FIRE_EXTINGUISH, Sound.BLOCK_WOOD_STEP, Sound.BLOCK_WOOD_BREAK,
@@ -51,13 +51,13 @@ final class Apparitions {
             Sound.BLOCK_SAND_STEP, Sound.ENTITY_ZOMBIE_VILLAGER_CURE, Sound.ENTITY_GHAST_WARN,
             Sound.ENTITY_CREAKING_FREEZE
     };
-    private static final Particle[] PARTICLE = {
+    static final Particle[] PARTICLE = {
             null, Particle.SMALL_FLAME, Particle.SMOKE, Particle.ASH,
             Particle.REVERSE_PORTAL, Particle.SNOWFLAKE, Particle.SOUL_FIRE_FLAME, Particle.SPLASH,
             Particle.ELECTRIC_SPARK, Particle.END_ROD, Particle.CRIT, Particle.SCULK_SOUL,
             Particle.FALLING_WATER, Particle.POOF, Particle.CRIMSON_SPORE, Particle.WAX_OFF
     };
-    private static final Display.Brightness LIT = new Display.Brightness(15,15);
+    static final Display.Brightness LIT = new Display.Brightness(15,15);
 
     private final Encounter e;
     private final Location origin, focus;
@@ -65,6 +65,9 @@ final class Apparitions {
     private final int[] cells;
     private final int height;
     private final float initialYaw, volume;
+    private final boolean fighter;
+    private final double bodyYaw;
+    private Location staged;
     private final double[] state;
     private final double[] cue = new double[12];
     private final BlockDisplay[] parts = new BlockDisplay[28];
@@ -82,8 +85,16 @@ final class Apparitions {
         this.height=height;
         this.initialYaw=yaw;
         this.state=state;
+        fighter=Blood.roam_population(e.kind.ordinal(),0)>0;
+        e.emitter=this;
+        bodyYaw=Math.atan2(state[0],state[1]);
         volume=(float)e.get("volume");
         for (Location point:lane) e.watch(point);
+    }
+
+    @Override public Location socket(int style,double[] point) {
+        return count>0 && Blood.combat_socket(style,state[2]<0,previous,point)
+                ? origin.clone().add(point[0],point[1],point[2]) : null;
     }
 
     private static boolean clear(Location at, int height, int needsFloor) {
@@ -133,23 +144,37 @@ final class Apparitions {
                 +"two blocks clear on either side and "+height+" blocks of headroom.");
     }
 
+    // Both Blood scripts return zero on departure as well as on a completed
+    // reveal. Their slots 4 and 5 retain the last accepted player position.
+    static boolean observerStayed(double x, double dy, double z, double[] memory) {
+        double dx=x-memory[4], dz=z-memory[5];
+        return dx*dx+dz*dz<=16 && x*x+z*z<=625 && Math.abs(dy)<=5;
+    }
+
     private boolean advance(int tick) {
         if (tick>0) for (int i=0;i<lane.length;i++) if (!clear(lane[i],height,cells[3*i+2])) return false;
         Location feet=e.player.getLocation();
         Location eye=e.player.getEyeLocation();
         Vector to=focus.toVector().subtract(eye.toVector());
         double aim=to.lengthSquared()>0 ? eye.getDirection().dot(to.normalize()) : 1;
-        int pieces=Blood.figure_tick(e.kind.ordinal(),tick,feet.getX()-origin.getX(),feet.getY()-origin.getY(),
-                feet.getZ()-origin.getZ(),Math.toRadians(initialYaw-eye.getYaw()),Math.toRadians(eye.getPitch()),
+        double x=feet.getX()-origin.getX(), y=feet.getY()-origin.getY(), z=feet.getZ()-origin.getZ();
+        int pieces=Blood.figure_tick(e.kind.ordinal(),tick,x,y,z,
+                Math.toRadians(initialYaw-eye.getYaw()),Math.toRadians(eye.getPitch()),
                 aim,e.player.isSneaking(),state,cue,rows);
+        if (pieces==0 && count>0 && fighter && observerStayed(x,y-state[3],z,state)) e.finishedReveal=true;
         if (pieces<=0 || pieces>parts.length || (count!=0 && pieces!=count)) return false;
         count=pieces;
         Location root=origin.clone().add(cue[0],0,cue[1]);
         if (!Scene.loaded(root)) return false;
         double lift=Scene.coverLift(root);
         if (cue[10]>=0 && !render(lift,(int)cue[11],(int)cue[10])) return false;
+        root.add(0,lift,0);
+        if (fighter && !root.equals(staged)) {
+            if (!e.stageFighter(e.kind,0,root,bodyYaw)) return false;
+            staged=root;
+        }
         if (cue[2]!=0) {
-            e.world.playSound(root.add(0,lift,0),SOUND[(int)cue[2]],SoundCategory.AMBIENT,
+            e.world.playSound(root,SOUND[(int)cue[2]],SoundCategory.AMBIENT,
                     volume*(float)cue[4],(float)cue[3]);
         }
         if (cue[5]!=0) {

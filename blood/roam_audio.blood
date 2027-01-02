@@ -1,0 +1,69 @@
+namespace hollow
+
+// Use the step length of each walking rig. fig_stride plants a foot when
+// distance/span + 0.5 crosses an integer, even if the actor has slowed down.
+priv fn roam_foot_span(kind: i32) -> f64 {
+    match kind {
+        RW_BIRCH => 0.70, RW_BELL | RW_NEGATIVE => 0.68, RW_LAMP | RW_MOULT => 0.66,
+        RW_PUPPET => 0.58, RW_WIDOW => 0.60, RW_GUEST => 0.76, _ => 0.0
+    }
+}
+
+// Sound slot, pitch, gain. Slots match the figure sound palette, with 100
+// reserved for hooves and 101 resolved from the block behind the listener.
+priv fn roam_footfall(kind: i32) -> (i32, f64, f64) {
+    match kind {
+        RW_BIRCH => (7, 0.58, 0.16),
+        RW_BELL => (25, 0.63, 0.12),
+        RW_LAMP => (19, 0.73, 0.14),
+        RW_PUPPET => (7, 1.22, 0.14),
+        RW_WIDOW => (16, 0.67, 0.16),
+        RW_MOULT => (15, 0.57, 0.12),
+        RW_GUEST => (100, 0.64, 0.15),
+        RW_NEGATIVE => (41, 0.58, 0.09),
+        _ => (0, 0.0, 0.0)
+    }
+}
+
+priv fn roam_accent(id: i32) -> (i32, f64, f64) {
+    match id {
+        1 => (8, 0.55, 0.75),     // Splitting wood
+        2 => (48, 0.62, 0.56),    // Freeze
+        3 => (31, 0.52, 0.64),    // Roots pull free
+        4 => (101, 0.74, 0.65),   // A foot behind the player
+        5 => (9, 0.59, 0.67),     // Heads turn together
+        6 => (1, 0.55, 0.66),     // Bell
+        7 => (3, 0.61, 0.42),     // Lantern chain
+        8 => (13, 1.34, 0.52),    // Cut string
+        9 => (47, 0.71, 0.18),    // Stifled sob
+        10 => (13, 0.52, 0.32),   // Scratching the shell
+        11 => (100, 0.58, 0.54),  // Hoof
+        12 => (33, 0.57, 0.45),   // Mirror slips
+        13 => (6, 0.81, 0.60),    // Flame dies
+        14 => (36, 0.78, 0.43),   // Breath behind the ear
+        15 => (29, 0.59, 0.79),   // The Hunt
+        _ => (0, 0.0, 0.0)
+    }
+}
+
+// Timed cues are already sequenced by the encounter. Zero asks only whether
+// a successful move planted a foot. Alternate weight and pitch subtly.
+@export("roam_audio")
+pub fn roam_audio(kind: i32, id: i32, before: f64, after: f64, mut mix: [f64]) -> i32 {
+    if mix.len() < 2 { return 0 }
+    if id != 0 {
+        let (slot, pitch, gain) = roam_accent(id)
+        mix[0] = pitch
+        mix[1] = gain
+        return slot
+    }
+    let span = roam_foot_span(kind)
+    if span <= 0.0 || before < 0.0 || after <= before { return 0 }
+    let foot = (after/span+0.5).to_i32()
+    if foot == (before/span+0.5).to_i32() { return 0 }
+    let (slot, pitch, gain) = roam_footfall(kind)
+    let light = foot%2 == 0
+    mix[0] = if light { pitch+0.07 } else { pitch }
+    mix[1] = if light { gain*0.68 } else { gain }
+    slot
+}

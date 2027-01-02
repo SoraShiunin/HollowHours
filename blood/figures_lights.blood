@@ -55,20 +55,30 @@ priv fn fig_bell_keeper(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [
     if t == 29 { fig_sound(mut cue, 25, 0.6, 0.61) }
     if tick == 103 { fig_sound(mut cue, 2, 0.56, 0.77) }
 
+    let left = if lead < 0.0 { first } else { second }
+    let right = if lead < 0.0 { second } else { first }
+    light_keeper(mut rows, v, state[0], z, shift, rise, bow, swing, strike,
+                 start+stride*left, start+stride*right, 0.19*4.0*left*(1.0-left), 0.19*4.0*right*(1.0-right))
+    27
+}
+
+// The same robe and hanging bell can take a continuous step or a paced toll.
+priv fn light_keeper(mut rows: [f64], v: Vision, face: f64, z: f64, shift: f64,
+                     rise: f64, bow: f64, swing: f64, strike: f64,
+                     left: f64, right: f64, lift_l: f64, lift_r: f64) {
     let shoulder = 1.74+rise-0.10*bow
     let chest_z = z+0.19*bow
     fig_bone(mut rows, v, 0, 2, 0.0, 0.85, z, shift, shoulder, chest_z, 0.606, 0.455)
     fig_box(mut rows, v, 1, 1, shift, shoulder, chest_z, 1.025, 0.235, 0.548, 0.0, 0.0, -0.11*swing)
     fig_bone(mut rows, v, 2, 24, 0.0, 0.73, z+0.279, shift, shoulder+0.056, chest_z+0.284, 0.15, 0.048)
     let head = fig_pivot(shift, 2.56+rise-0.20*bow, z+0.125+0.33*bow,
-                           state[0]*0.55, -0.13-0.31*bow, swing+0.17*bow*v.sign)
+                           face*0.55, -0.13-0.31*bow, swing+0.17*bow*v.sign)
     let (nx, ny, nz) = fig_point(head, 0.0, -0.207, -0.17)
     fig_bone(mut rows, v, 3, 47, shift, shoulder, chest_z-0.11, nx, ny, nz, 0.24, 0.18)
     for i in 0..2 {
         let side = if i == 0 { -1.0 } else { 1.0 }
-        let step = if side == lead { first } else { second }
-        let boot_z = start+stride*step
-        let lift = 0.19*4.0*step*(1.0-step)
+        let boot_z = if i == 0 { left } else { right }
+        let lift = if i == 0 { lift_l } else { lift_r }
         let x = 0.191*side
         let hem_z = z+0.49*(boot_z-z)
         let knee_y = 0.46+lift
@@ -91,7 +101,6 @@ priv fn fig_bell_keeper(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [
                 0.0, -0.61*bow, -side*0.39*bow)
     }
     light_bell(mut rows, v, head, strike)
-    27
 }
 
 // Elbow on the intersection of two equal reach spheres. Project the elbow
@@ -137,6 +146,33 @@ priv fn light_cage(mut rows: [f64], v: Vision, p: FigPivot, dark: i32) {
     }
 }
 
+// The hips sink and knees flex as the bearer places the lantern down.
+priv fn light_cuirass(mut rows: [f64], v: Vision, z: f64, sway: f64, gait: f64, stride: f64,
+                      shoulder: f64, chest_z: f64, dip: f64) {
+    let side = v.sign
+    for i in 0..2 {
+        let sign = if i == 0 { -1.0 } else { 1.0 }
+        let row = i*3
+        let lift_y = std.num.max(0.0, -sign*gait)*0.188
+        let ankle_z = z-sign*stride*0.33
+        let knee_z = z+0.112+0.67*lift_y-sign*stride*0.143+0.78*dip
+        fig_bone(mut rows, v, row, 37, sway+sign*0.128, 1.114-dip, z,
+                 sign*0.153, 0.602+lift_y*0.6-0.5*dip, knee_z, 0.133, 0.156)
+        fig_bone(mut rows, v, row+1, 39, sign*0.153, 0.629+lift_y*0.6-0.5*dip, knee_z,
+                 sign*0.147, 0.066+lift_y, ankle_z, 0.085, 0.089)
+        fig_box(mut rows, v, row+2, 6, sign*0.147, 0.066+lift_y, ankle_z+0.085,
+                0.117, 0.108, 0.277, 0.0, sign*0.085, 0.0)
+    }
+    fig_box(mut rows, v, 6, 4, sway, 1.121-dip, z, 0.382, 0.164, 0.272, 0.0, 0.0, -sway)
+    fig_bone(mut rows, v, 7, 6, sway, 1.15-dip, z, sway, shoulder, chest_z, 0.148, 0.127)
+    fig_bone(mut rows, v, 8, 35, sway, 1.396-dip, z+0.44*(chest_z-z), sway, shoulder, chest_z,
+             0.348, 0.281)
+    fig_box(mut rows, v, 9, 14, sway, shoulder-0.175, chest_z, 0.417, 0.227, 0.303,
+            0.0, 0.30*sway, -0.086*side)
+    fig_box(mut rows, v, 10, 37, sway, shoulder, chest_z, 0.714, 0.139, 0.23, 0.0, 0.0, 0.0)
+    fig_box(mut rows, v, 11, 1, sway, shoulder+0.119, chest_z, 0.184, 0.204, 0.181, 0.0, 0.0, 0.0)
+}
+
 priv fn fig_lantern_bearer(v: Vision, mut state: [f64], mut cue: [f64], mut rows: [f64]) -> i32 {
     let tick = v.tick
     let side = v.sign
@@ -162,28 +198,7 @@ priv fn fig_lantern_bearer(v: Vision, mut state: [f64], mut cue: [f64], mut rows
     fig_root(mut cue, sway, z)
     if (tick >= 61 && tick <= 77) || dark >= 0 { cue[10] = 1.0 }
 
-    // Long bare shins and a short iron cuirass, with the spine still visible.
-    for i in 0..2 {
-        let sign = if i == 0 { -1.0 } else { 1.0 }
-        let row = i*3
-        let lift_y = std.num.max(0.0, -sign*gait)*0.188
-        let ankle_z = z-sign*stride*0.33
-        let knee_z = z+0.112+0.67*lift_y-sign*stride*0.143
-        fig_bone(mut rows, v, row, 37, sway+sign*0.128, 1.114, z,
-                 sign*0.153, 0.602+lift_y*0.6, knee_z, 0.133, 0.156)
-        fig_bone(mut rows, v, row+1, 39, sign*0.153, 0.629+lift_y*0.6, knee_z,
-                 sign*0.147, 0.066+lift_y, ankle_z, 0.085, 0.089)
-        fig_box(mut rows, v, row+2, 6, sign*0.147, 0.066+lift_y, ankle_z+0.085,
-                0.117, 0.108, 0.277, 0.0, sign*0.085, 0.0)
-    }
-    fig_box(mut rows, v, 6, 4, sway, 1.121, z, 0.382, 0.164, 0.272, 0.0, 0.0, -sway)
-    fig_bone(mut rows, v, 7, 6, sway, 1.15, z, sway, shoulder, chest_z, 0.148, 0.127)
-    fig_bone(mut rows, v, 8, 35, sway, 1.396, z+0.44*(chest_z-z), sway, shoulder, chest_z,
-             0.348, 0.281)
-    fig_box(mut rows, v, 9, 14, sway, shoulder-0.175, chest_z, 0.417, 0.227, 0.303,
-            0.0, 0.30*sway, -0.086*side)
-    fig_box(mut rows, v, 10, 37, sway, shoulder, chest_z, 0.714, 0.139, 0.23, 0.0, 0.0, 0.0)
-    fig_box(mut rows, v, 11, 1, sway, shoulder+0.119, chest_z, 0.184, 0.204, 0.181, 0.0, 0.0, 0.0)
+    light_cuirass(mut rows, v, z, sway, gait, stride, shoulder, chest_z, 0.0)
 
     // The wrist follows a high arc in front of the ribs. It must lift the
     // bottom of the cage over the stump before bringing the cage inward.

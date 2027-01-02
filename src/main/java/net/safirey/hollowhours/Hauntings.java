@@ -36,7 +36,7 @@ final class Hauntings {
         Vector behind=Scene.flat(e.player.getLocation()).rotateAroundY(sound[0]);
         Location at=e.player.getEyeLocation().subtract(behind.multiply(e.get("distance")));
         e.sound(at,e.plugin.settings.sample(e.kind,"sounds"),(float)sound[1]);
-        return e.run(1,t->false);
+        return e.run(1,t->true);
     }
 
     private static Block closest(Location at,double radius,Predicate<Block> match) {

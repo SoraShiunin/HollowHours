@@ -24,6 +24,7 @@ final class Chapter {
         this.story=story;
         this.stage=stage;
         this.forced=forced;
+        e.forced=forced;
         this.context=context;
         this.origin=state.origin(e.world);
         this.response=state.response;

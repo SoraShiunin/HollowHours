@@ -1,0 +1,111 @@
+namespace hollow
+
+// The host caches these rig dimensions, in blocks, for its collision probes.
+// The last field requests local observations: trees 4, structures 8, water 64.
+priv fn habitat_bounds(kind: i32) -> (f64, f64, f64, f64) {
+    // Keep at least the half-width of the invisible adult carrier.
+    match kind {
+        22 => (3.0, 2.30, 0.45, 4.0),
+        34 => (3.0, 2.36, 0.45, 8.0),
+        35 => (3.0, 1.77, 0.45, 4.0),
+        36 => (4.0, 2.18, 0.45, 12.0),
+        38 => (3.0, 1.92, 0.45, 0.0),
+        39 => (3.0, 2.07, 0.45, 0.0),
+        42 => (4.0, 2.23, 0.46, 4.0),
+        43 => (4.0, 2.05, 0.45, 72.0),
+        _ => (0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+@export("roam_body_bounds")
+pub fn roam_body_bounds(kind: i32, mut out: [f64]) -> bool {
+    if out.len() < 4 { return false }
+    let (height, eyes, radius, survey) = habitat_bounds(kind)
+    if height <= 0.0 { return false }
+    out[0] = height
+    out[1] = eyes
+    out[2] = radius
+    out[3] = survey
+    true
+}
+
+// Natural sites sweep around both shoulders, into the space behind the
+// observer, and through cover in front. Test spawns start right ahead.
+@export("roam_sites")
+pub fn roam_sites(kind: i32, forced: bool, overworld: bool, yaw: f64,
+                  near: f64, far: f64, seed: i32, mut offsets: [f64]) -> i32 {
+    let (height, _, _, _) = habitat_bounds(kind)
+    if offsets.len() < 48 || height <= 0.0 || (!forced && !overworld)
+            || !std.f64.is_finite(yaw) || !std.f64.is_finite(near) || !std.f64.is_finite(far)
+            || seed <= 0 || seed == std.i32.MAX || near < 1.0 || far < near || far > 48.0 { return 0 }
+    let count: u64 = if forced { 24 } else { 16 }
+    let heading = -yaw*std.f64.PI/180.0
+    let mirror = if seed%2 == 0 { 1.0 } else { -1.0 }
+    let random = seed.to_u64()
+    for i in 0..count {
+        random = (random*48271)%2147483647
+        let sign = if i%2 == 0 { mirror } else { -mirror }
+        let offset = if forced {
+            sign*0.047*((i+1)/2).to_f64()
+        } else {
+            // Alternating a golden-angle sweep puts the first sites to the sides.
+            mirror*(1.68+2.39996323*i.to_f64() + 0.32*random.to_f64()/2147483647.0)
+        }
+        let (x,z) = std.f64.sin_cos(heading+offset)
+        random = (random*48271)%2147483647
+        let fraction = if i == 0 && forced { 0.5 } else { random.to_f64()/2147483647.0 }
+        let radius = near+(far-near)*fraction
+        offsets[2*i] = x*radius
+        offsets[2*i+1] = z*radius
+    }
+    count.to_i32()
+}
+
+// Flags from the candidate itself, never the observing player's biome.
+// 1 night, 2 snow, 4 tree, 8 building, 16 stone, 32 grazing ground, 64 water.
+@export("roam_habitat")
+pub fn roam_habitat(kind: i32, flags: i32, light: i32, sky: i32, temperature: f64) -> bool {
+    let dark = light <= 5
+    let twilight = dark || (flags & 1) != 0
+    match kind {
+        22 | 35 => twilight && (flags & 4) != 0,
+        34 => twilight && (flags & 8) != 0,
+        36 => twilight && (flags & 12) != 0,
+        38 => (flags & 2) != 0 || temperature < 0.15,
+        39 => dark && sky == 0 && (flags & 16) != 0,
+        42 => twilight && (flags & 36) == 36,
+        43 => dark || (twilight && (flags & 72) != 0),
+        _ => false
+    }
+}
+
+test "roam sites respect distance, dimension and forward previews" {
+    let bounds: [f64; 4] = [0.0; 4]
+    assert roam_body_bounds(22, mut bounds) && bounds[0] == 3.0 && bounds[3] == 4.0
+    assert roam_body_bounds(42, mut bounds) && bounds[0] == 4.0 && bounds[2] >= 0.45
+    assert !roam_body_bounds(40, mut bounds) && bounds[0] == 4.0
+    assert !roam_body_bounds(22, mut bounds[0..3]) && bounds[0] == 4.0
+    let offsets: [f64; 48] = [0.0; 48]
+    assert roam_sites(22, false, false, 90.0, 25.0, 40.0, 19, mut offsets) == 0
+    assert roam_sites(22, false, true, 90.0, 25.0, 40.0, 19, mut offsets) == 16
+    for i in 0..16 {
+        let x = offsets[2*i]
+        let z = offsets[2*i+1]
+        assert x*x+z*z >= 625.0 && x*x+z*z <= 1600.0
+    }
+    assert roam_sites(42, true, false, 90.0, 10.0, 15.0, 19, mut offsets) == 24
+    assert (offsets[0]+12.5).abs() < 0.00001 && offsets[1].abs() < 0.00001
+    assert roam_sites(40, true, true, 90.0, 10.0, 15.0, 19, mut offsets) == 0
+}
+
+test "roam habitat combines light with material observations" {
+    assert roam_habitat(38, 0, 15, 15, 0.1) && roam_habitat(38, 2, 15, 15, 0.8)
+    assert !roam_habitat(38, 1, 0, 0, 0.8)
+    assert roam_habitat(39, 16, 5, 0, 0.8) && !roam_habitat(39, 16, 5, 1, 0.8)
+    assert roam_habitat(22, 5, 7, 15, 0.8) && !roam_habitat(22, 4, 15, 15, 0.8)
+    assert roam_habitat(34, 9, 8, 15, 0.8) && !roam_habitat(34, 5, 8, 15, 0.8)
+    assert roam_habitat(35, 4, 4, 8, 0.8) && !roam_habitat(35, 1, 4, 8, 0.8)
+    assert roam_habitat(36, 8, 4, 8, 0.8) && roam_habitat(36, 4, 4, 8, 0.8)
+    assert roam_habitat(42, 37, 11, 15, 0.8) && !roam_habitat(42, 5, 11, 15, 0.8)
+    assert roam_habitat(43, 65, 8, 15, 0.8) && !roam_habitat(43, 64, 15, 15, 0.8)
+}

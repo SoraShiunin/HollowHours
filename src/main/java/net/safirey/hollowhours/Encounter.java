@@ -10,7 +10,9 @@ import org.bukkit.persistence.PersistentDataType;
 final class Encounter {
     final HollowHours plugin;
     final Scare kind;
-    final Player player;
+    // Scripted scenes keep their original player. An unclaimed roaming
+    // creature may transfer its attention to a new witness in this world.
+    Player player;
     final World world;
     final Set<LivingEntity> entities = new HashSet<>();
     final List<Runnable> cleanup = new ArrayList<>();
@@ -19,12 +21,60 @@ final class Encounter {
     double approach;
     int age, limit;
     boolean closed, hit;
+    boolean roaming, forced, finishedReveal, fighting;
+    final Map<UUID,RoamBody> bodies=new HashMap<>();
+    final Map<Integer,RoamBody> staged=new TreeMap<>();
+    final Map<RoamBody,Double> blows=new IdentityHashMap<>();
+    Player provokedBy;
+    private final double[] impact=new double[7];
+    AttackFlight.Emitter emitter;
+    private AttackFlight flight;
+    private boolean affected;
+    private Entity moving;
     IntPredicate advance = t -> true;
 
     Encounter(HollowHours plugin, Scare kind, Player player) {
         this.plugin=plugin; this.kind=kind; this.player=player; world=player.getWorld();
     }
     double get(String key) { return plugin.settings.get(kind,key); }
+    // Scripted figures keep their original choreography. A real hitbox
+    // follows the animated root and keeps its HP through the handoff.
+    boolean stageFighter(Scare species,int index,Location feet,double yaw) {
+        if(!plugin.settings.combat(species)) return true;
+        Location at=RoamTerrain.adjust(feet,species,1);
+        if(at==null) return false;
+        RoamBody body=staged.get(index);
+        if(body==null) {
+            roaming=true;
+            staged.put(index,new RoamBody(this,species,at,yaw));
+            return true;
+        }
+        body.face(yaw);
+        return body.sync(at);
+    }
+    void unstageFighter(int index) {
+        RoamBody body=staged.remove(index);
+        if(body!=null) body.close();
+    }
+    void struck(RoamBody body,Player attacker,double amount) {
+        if(!fighting && provokedBy==null) provokedBy=attacker;
+        if(fighting && attacker==player) blows.merge(body,amount,Math::max);
+        CombatCues.hurt(this,body);
+    }
+    private void fight() {
+        if(flight!=null) flight.close();
+        flight=null;
+        emitter=null;
+        if(!plugin.roaming.inherit(this)) close();
+    }
+    boolean moveRoamer(Entity actor,Location destination) {
+        if (!roaming || closed || moving!=null || !entities.contains(actor)
+                || destination.getWorld()!=world || !Scene.loaded(destination)) return false;
+        moving=actor;
+        try { return actor.teleport(destination); }
+        finally { moving=null; }
+    }
+    boolean moving(Entity actor) { return moving==actor; }
     int ticks(String key) { return plugin.settings.ticks(kind,key); }
     void sound(Location at, String id,float pitch) {
         world.playSound(at,id,SoundCategory.AMBIENT,(float)get("volume"),pitch);
@@ -88,6 +138,8 @@ final class Encounter {
     }
     void retire(LivingEntity actor) {
         if(entities.remove(actor)) {
+            RoamBody body=bodies.remove(actor.getUniqueId());
+            if(body!=null) blows.remove(body);
             plugin.actors.remove(actor.getUniqueId());
             actor.remove();
         }
@@ -123,6 +175,7 @@ final class Encounter {
 
     void tick() {
         if (closed) return;
+        if(!staged.isEmpty() && provokedBy!=null) { fight(); return; }
         boolean intact=true;
         for (Entity actor:entities) {
             if (!actor.isValid() || actor.getWorld()!=world) { intact=false; break; }
@@ -135,7 +188,22 @@ final class Encounter {
         }
         if(chapter!=null) chapter.observe();
         age++;
-        if (!Blood.hour_advance(advance.test(age),age,limit)) close();
+        boolean keep=advance.test(age);
+        if(closed) return;
+        int cast=0;
+        if(keep && !affected && plugin.settings.effects("scripted")
+                && Blood.combat_scare(kind.ordinal(),age,limit,impact)) {
+            affected=true;
+            cast=(int)impact[6];
+            if(cast==0) plugin.impacts.scripted(this,impact);
+            if(closed) return; // A lethal hit can synchronously close this scene.
+        }
+        if(keep && (cast!=0 || flight!=null)) {
+            flight=AttackFlight.tick(flight,this,null,emitter,cast);
+            if(closed) return;
+        }
+        if(!staged.isEmpty() && (finishedReveal || keep && age>=limit)) { fight(); return; }
+        if (!Blood.hour_advance(keep,age,limit)) close();
     }
     void close() {
         if (closed) return;
@@ -150,6 +218,9 @@ final class Encounter {
             try { retireProp(prop); }
             catch (RuntimeException error) { plugin.error(kind.id+" display removal",error); }
         }
+        bodies.clear();
+        staged.clear();
+        blows.clear();
         for (Runnable action:cleanup) {
             try { action.run(); }
             catch (RuntimeException error) { plugin.error(kind.id+" cleanup",error); }

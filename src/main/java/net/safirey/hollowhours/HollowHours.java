@@ -24,6 +24,8 @@ public final class HollowHours extends JavaPlugin implements Listener {
     Settings settings;
     Stories stories;
     Cooldowns cooldown;
+    Roaming roaming;
+    final PlayerImpact impacts=new PlayerImpact();
     TorchWave torches;
     NamespacedKey temporary, frozen;
     final Set<Encounter> active=new LinkedHashSet<>();
@@ -55,7 +57,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
 
     @Override public void onEnable() {
         try {
-            if (Blood.hour_abi()!=20201 || !Blood.hour_night(18000) || CATALOG.length!=Blood.hour_scare_count()) {
+            if (Blood.hour_abi()!=30000 || !Blood.hour_night(18000) || CATALOG.length!=Blood.hour_scare_count()) {
                 throw new IllegalStateException("Incompatible HollowHours Blood module");
             }
             temporary=new NamespacedKey(this,"actor");
@@ -66,6 +68,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
             stories=new Stories(this,enabled);
             interval=Blood.hour_ticks(settings.number("timing.interval-seconds"));
             cooldown=new Cooldowns(this,settings);
+            roaming=new Roaming(this);
             torches=new TorchWave(this);
             var events=getServer().getPluginManager();
             events.registerEvents(this,this);
@@ -83,6 +86,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
         }
     }
     @Override public void onDisable() {
+        if (roaming!=null) roaming.close();
         for (Encounter e:List.copyOf(active)) e.close();
         if (cooldown!=null) cooldown.close();
         histories.clear();
@@ -100,9 +104,13 @@ public final class HollowHours extends JavaPlugin implements Listener {
     }
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
     public void unload(ChunkUnloadEvent ev) {
+        roaming.unload(ev.getChunk());
         for (Encounter e:List.copyOf(active)) if (e.touches(ev.getChunk())) e.close();
     }
+    @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
+    public void unload(WorldUnloadEvent ev) { roaming.unload(ev.getWorld()); }
     void cancel(Player p) {
+        roaming.cancel(p);
         histories.remove(p.getUniqueId());
         for (Encounter e:List.copyOf(active)) if(e.player==p) e.close();
     }
@@ -146,7 +154,9 @@ public final class HollowHours extends JavaPlugin implements Listener {
         for(Encounter e:List.copyOf(active)) {
             try { e.tick(); } catch(RuntimeException ex) { error(e.kind.id,ex);e.close(); }
         }
-        if(clock%5!=0) return;
+        // A passive sighting owns no story slot. Already queued story beats get
+        // first refusal on a tick that also has a roaming approach.
+        if(clock%5!=0) { roaming.tick(clock); return; }
         for(Player p:Bukkit.getOnlinePlayers()) {
             History h=history(p);
             Location at=p.getLocation();
@@ -159,6 +169,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
             if((actions & 2)!=0) natural(p,null,Trigger.STONE);
             if((actions & 4)!=0) natural(p,null,Trigger.PERIODIC);
         }
+        roaming.tick(clock);
     }
 
     @EventHandler(priority=EventPriority.MONITOR,ignoreCancelled=true)
@@ -232,8 +243,8 @@ public final class HollowHours extends JavaPlugin implements Listener {
         return e.run(duration,t->true);
     }
 
-    private long playing(Player player) {
-        long mask=0;
+    long playing(Player player) {
+        long mask=roaming.mask(player);
         for(Encounter scene:active) if(scene.player==player) mask |= scene.kind.bit;
         return mask;
     }
@@ -253,6 +264,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
     }
 
     private void natural(Player p, Location context, Trigger trigger) {
+        if(roaming.previewing(p)) return;
         long now=System.currentTimeMillis();
         int blocked=(p.isDead()?1:0) | (p.isOnline()?0:2) | (p.getGameMode()==GameMode.SPECTATOR?4:0)
                 | (p.isSleeping()?8:0) | (playing(p)!=0?16:0);
@@ -270,6 +282,7 @@ public final class HollowHours extends JavaPlugin implements Listener {
         if(action<0) return "That scare is already active for this player.";
         if(action==0) return "This scare needs a different world.";
         Encounter e=new Encounter(this,kind,p);
+        e.forced=forced;
         boolean success=false;
         try {
             if(action==2) e.approach=stories.approach(p);
@@ -303,6 +316,8 @@ public final class HollowHours extends JavaPlugin implements Listener {
     @Override public boolean onCommand(CommandSender sender,Command command,String label,String[] args) {
         if(!sender.hasPermission("scares.force")) { sender.sendMessage("Missing scares.force."); return true; }
         if(args.length>0 && args[0].equalsIgnoreCase("story")) return StoryCommands.run(sender,args,stories);
+        if(args.length>0 && (args[0].equalsIgnoreCase("spawn") || args[0].equalsIgnoreCase("despawn")))
+            return RoamCommands.run(sender,args,roaming,settings);
         if(args.length!=3 || !args[0].equalsIgnoreCase("force")) return false;
         Player p=Bukkit.getPlayerExact(args[1]);
         if(p==null || p.isDead() || (sender instanceof Player who && !who.canSee(p))) {
@@ -315,7 +330,10 @@ public final class HollowHours extends JavaPlugin implements Listener {
         for(Scare s:pool) {
             String message=start(p,s,true,null);
             if(message==null) {
-                sender.sendMessage("Started "+s.id+" for "+p.getName()+".");return true;
+                sender.sendMessage("Started "+s.id+" for "+p.getName()+".");
+                if(active.stream().anyMatch(e->e.player==p && e.kind==s && e.forced && !e.staged.isEmpty()))
+                    sender.sendMessage("This creature can fight after the scare. Stop it with /scare despawn "+p.getName()+".");
+                return true;
             }
             if(!random) { sender.sendMessage(message);return true; }
         }
@@ -326,7 +344,9 @@ public final class HollowHours extends JavaPlugin implements Listener {
         List<String> items=new ArrayList<>();
         if(!sender.hasPermission("scares.force") || args.length==0) return items;
         if(args.length>=2 && args[0].equalsIgnoreCase("story")) return StoryCommands.complete(sender,args,stories);
-        if(args.length==1) items.addAll(List.of("force","story"));
+        if(args.length>=2 && (args[0].equalsIgnoreCase("spawn") || args[0].equalsIgnoreCase("despawn")))
+            return RoamCommands.complete(sender,args);
+        if(args.length==1) items.addAll(List.of("force","story","spawn","despawn"));
         else if(args[0].equalsIgnoreCase("force")) {
             if(args.length==2) for(Player p:Bukkit.getOnlinePlayers()) {
                 if(!(sender instanceof Player who) || who.canSee(p)) items.add(p.getName());

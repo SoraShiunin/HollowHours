@@ -1,7 +1,7 @@
-# HollowHours 2.2.0  |  Spigot 26.4.1  |  Java 25
+# HollowHours 3.0.0  |  Spigot 26.4.1  |  Java 25
 # Edit while the server is stopped. Times are seconds unless stated otherwise.
 # All distances are blocks. Radius checks use distance from the player, not a cube.
-# One 25% roll per check. Closing a door, sleeping and lightning are separate events.
+# The 25% roll applies to scripted scares and stories. Roaming uses its own checks.
 timing:
   chance-percent: 25
   interval-seconds: 30
@@ -10,9 +10,128 @@ timing:
   maximum-minutes: 20
   repeat-minutes: 60
 
+# Test spawns and forced scares can affect players, just like natural encounters.
+# Set player-effects.enabled to false to disable all player effects and roaming combat.
+# Visuals and sounds remain. The Last Torch still changes real blocks if enabled.
+player-effects:
+  enabled: true
+  damage: true
+  movement: true
+  status: true
+  # Includes the Forgotten Miner's hit and the Darkness effect from The Gift.
+  scripted: true
+  # Multipliers accept 0 through 4. A value of 1 keeps the original strength.
+  damage-scale: 1.0
+  movement-scale: 1.0
+  duration-scale: 1.0
+
+# Turn off combat.enabled to disable fights with roaming creatures while
+# keeping scare effects. Two health points (HP) equal one full heart.
+combat:
+  enabled: true
+  melee-damage: 3           # HP before scaling and defenses, from 0 to 40
+  disengage-distance: 36    # blocks, from 12 to 64
+  lose-sight-seconds: 12    # from 2 to 60
+  ability-cooldown-scale: 1.0  # from 0.25 to 5, higher means longer waits
+
+# Roaming uses its own arrival chance. Scripted encounters are configured below.
+# For a test, face open ground and run /scare spawn birch_walker in game.
+roaming:
+  enabled: true
+  interval-seconds: 45
+  chance-percent: 28
+  # Distances for natural arrivals, each between 12 and 48 blocks.
+  minimum-distance: 25
+  maximum-distance: 40
+  max-per-world: 12
+  max-nearby: 4
+  nearby-radius: 56
+  lifetime-seconds: 1200  # 20 minutes by default, from 15 to 3600 seconds
+  special-chance-percent: 25
+
+  # Base distance in blocks at which a regular creature reacts, from 3 to 10.
+  # Movement and how the player approaches can change the reaction.
+  # Health accepts 1 to 200 HP. Set combat to false to prevent a species from fighting.
+  # Disable either ability independently with ability-one or ability-two.
+  # With both off the creature still chases and uses normal melee.
+  creatures:
+    # 1. Two temporary copies. 2. Rush on all fours.
+    birch_walker:
+      enabled: true
+      trigger-distance: 6
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+    # 1. Repelling toll. 2. Three weakening chimes.
+    bell_keeper:
+      enabled: true
+      trigger-distance: 8
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+    # 1. Darkness flare. 2. Pull toward the lantern.
+    lantern_bearer:
+      enabled: true
+      trigger-distance: 6
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+    # 1. String yank. 2. Three scissor strikes.
+    the_marionette:
+      enabled: true
+      trigger-distance: 5
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+    # 1. Vanish and reappear in a freezing mist. 2. Ice shard.
+    snow_widow:
+      enabled: true
+      trigger-distance: 6
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+    # 1. Leave a shell and sidestep. 2. Venom swipe.
+    the_moult:
+      enabled: true
+      trigger-distance: 6
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+    # 1. Charging ram. 2. Stomp and launch.
+    antlered_guest:
+      enabled: true
+      trigger-distance: 7
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+    # 1. Blink behind the target. 2. Counter a hit during the guard.
+    the_negative:
+      enabled: true
+      trigger-distance: 6
+      health: 20
+      combat: true
+      ability-one: true
+      ability-two: true
+
+  # Use these names directly with /scare spawn to test a specific encounter.
+  events:
+    the_fourth_walker:     {enabled: true}
+    playing_dead:          {enabled: true}
+    the_gathering:         {enabled: true}
+    the_hunt:              {enabled: true}
+    the_abandoned_lantern: {enabled: true}
+    the_imitation:         {enabled: true}
+
 # The keys below are also the names used by /scare force <player> <name>.
 # 'enabled: false' excludes natural and random selection. Explicit commands
-# still work. Only forgotten_miner can hurt players, even when forced.
+# still work. The player-effects settings also apply to forced encounters.
 scares:
   wither_skeleton:
     enabled: true
@@ -68,7 +187,7 @@ scares:
 
   forgotten_miner:
     enabled: true
-    # A real melee hit can kill any nearby player. No extra damage is added.
+    # A real melee hit can kill a nearby player when scripted damage is enabled.
     minimum-distance: 6
     maximum-distance: 12
     chase-radius: 20
